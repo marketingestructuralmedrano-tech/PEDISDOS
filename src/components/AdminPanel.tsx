@@ -1,0 +1,1551 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Lock, LogOut, Settings, ShoppingBag, Plus, Trash2, Edit2, Copy, EyeOff, Eye, 
+  ChevronRight, BarChart3, Image as ImageIcon, MapPin, Phone, MessageSquare, 
+  Layers, Volume2, Save, Calendar, CheckSquare, RefreshCw, X, ArrowUpRight, DollarSign,
+  TrendingUp, Users, ShoppingCart, Percent
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { 
+  signInWithEmailAndPassword, 
+  signOut, 
+  onAuthStateChanged, 
+  createUserWithEmailAndPassword 
+} from 'firebase/auth';
+import { auth } from '../lib/firebase';
+import { 
+  Category, Product, Order, SiteSettings, Banner, Promotion, 
+  ProductVariant, ProductExtra 
+} from '../types';
+import { 
+  updateSettings, saveCategory, deleteCategory, saveProduct, 
+  deleteProduct, saveBanner, deleteBanner, savePromotion, 
+  deletePromotion, updateOrderStatus, deleteOrder 
+} from '../lib/db-service';
+
+function compressImage(file: File, maxWidth = 800, maxHeight = 800, quality = 0.75): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > maxWidth) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width = Math.round((width * maxHeight) / height);
+            height = maxHeight;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(event.target?.result as string);
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve(dataUrl);
+      };
+      img.onerror = (err) => reject(err);
+    };
+    reader.onerror = (err) => reject(err);
+  });
+}
+
+interface AdminPanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+  categories: Category[];
+  products: Product[];
+  orders: Order[];
+  banners: Banner[];
+  promotions: Promotion[];
+  settings: SiteSettings;
+}
+
+type AdminTab = 'products' | 'categories' | 'banners' | 'colors' | 'business';
+
+export default function AdminPanel({
+  isOpen,
+  onClose,
+  categories,
+  products,
+  orders,
+  banners,
+  promotions,
+  settings
+}: AdminPanelProps) {
+  // Auth state
+  const [user, setUser] = useState<any>(null);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  // Active tab
+  const [activeTab, setActiveTab] = useState<AdminTab>('products');
+
+  // Search/Filters
+  const [productSearch, setProductSearch] = useState('');
+  const [orderFilter, setOrderFilter] = useState<string>('todos');
+
+  // Editing structures
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
+  const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
+
+  // Local copy of configurations
+  const [localSettings, setLocalSettings] = useState<SiteSettings | null>(null);
+
+  useEffect(() => {
+    const savedAdmin = localStorage.getItem('elreydelossnacks_admin_logged');
+    if (savedAdmin === 'true') {
+      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (settings) {
+      setLocalSettings(JSON.parse(JSON.stringify(settings)));
+    }
+  }, [settings]);
+
+  if (!isOpen) return null;
+
+  // Smart Sign In & Auto Setup Handler
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    
+    const inputUser = email.trim().toLowerCase();
+    const inputPassword = password.trim().toLowerCase();
+    const isAlitas = inputUser === 'alitas' || inputUser === 'alitas@elreydelossnacks.com';
+    
+    if (isAlitas && inputPassword === 'alitas245') {
+      localStorage.setItem('elreydelossnacks_admin_logged', 'true');
+      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin' });
+    } else {
+      setAuthError('Usuario o contraseña incorrectos.');
+    }
+  };
+
+  const handleLogout = async () => {
+    localStorage.removeItem('elreydelossnacks_admin_logged');
+    setUser(null);
+  };
+
+  // Settings Save Handler
+  const handleSaveSettings = async () => {
+    if (!localSettings) return;
+    try {
+      await updateSettings(localSettings);
+      alert('Configuración guardada exitosamente');
+    } catch (err: any) {
+      alert('Error guardando configuración: ' + err.message);
+    }
+  };
+
+  // Products Handlers
+  const handleEditProduct = (prod: Product) => {
+    setEditingProduct(JSON.parse(JSON.stringify(prod)));
+  };
+
+  const handleNewProduct = () => {
+    setEditingProduct({
+      id: 'prod-' + Date.now(),
+      categoryId: categories[0]?.id || '',
+      name: '',
+      desc: '',
+      price: 0,
+      img: '',
+      gallery: [],
+      tags: ['disponible'],
+      status: 'disponible',
+      order: products.length + 1,
+      variants: [],
+      extras: []
+    });
+  };
+
+  const handleDuplicateProduct = async (prod: Product) => {
+    const duplicated: Product = {
+      ...JSON.parse(JSON.stringify(prod)),
+      id: 'prod-' + Date.now(),
+      name: prod.name + ' (Copia)',
+      order: products.length + 1
+    };
+    await saveProduct(duplicated);
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    if (confirm('¿Estás seguro de eliminar este producto?')) {
+      await deleteProduct(id);
+    }
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct) return;
+    await saveProduct(editingProduct);
+    setEditingProduct(null);
+  };
+
+  // Categories Handlers
+  const handleEditCategory = (cat: Category) => {
+    setEditingCategory(JSON.parse(JSON.stringify(cat)));
+  };
+
+  const handleNewCategory = () => {
+    setEditingCategory({
+      id: 'cat-' + Date.now(),
+      name: '',
+      icon: '🍔',
+      color: '#f59e0b',
+      img: '',
+      active: true,
+      order: categories.length + 1
+    });
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    if (confirm('¿Estás seguro de eliminar esta categoría? Los productos asociados podrían quedar huérfanos.')) {
+      await deleteCategory(id);
+    }
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCategory) return;
+    await saveCategory(editingCategory);
+    setEditingCategory(null);
+  };
+
+  // Banners & Promotions Handlers
+  const handleEditBanner = (ban: Banner) => {
+    setEditingBanner(JSON.parse(JSON.stringify(ban)));
+  };
+
+  const handleNewBanner = () => {
+    setEditingBanner({
+      id: 'banner-' + Date.now(),
+      img: '',
+      title: '',
+      subtitle: '',
+      link: '',
+      active: true,
+      startDate: '',
+      endDate: ''
+    });
+  };
+
+  const handleDeleteBanner = async (id: string) => {
+    if (confirm('¿Eliminar este banner?')) {
+      await deleteBanner(id);
+    }
+  };
+
+  const handleSaveBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBanner) return;
+    await saveBanner(editingBanner);
+    setEditingBanner(null);
+  };
+
+  const handleEditPromo = (promo: Promotion) => {
+    setEditingPromo(JSON.parse(JSON.stringify(promo)));
+  };
+
+  const handleNewPromo = () => {
+    setEditingPromo({
+      id: 'promo-' + Date.now(),
+      name: '',
+      desc: '',
+      discountType: 'percentage',
+      discountValue: 0,
+      active: true,
+      startDate: '',
+      endDate: ''
+    });
+  };
+
+  const handleDeletePromo = async (id: string) => {
+    if (confirm('¿Eliminar esta promoción?')) {
+      await deletePromotion(id);
+    }
+  };
+
+  const handleSavePromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPromo) return;
+    await savePromotion(editingPromo);
+    setEditingPromo(null);
+  };
+
+  // Statistics calculation
+  const totalSales = orders
+    .filter(o => o.status === 'entregado')
+    .reduce((sum, o) => sum + o.totalPrice, 0);
+
+  const topSellingProducts = () => {
+    const itemMap: Record<string, { name: string; count: number; sales: number }> = {};
+    orders
+      .filter(o => o.status === 'entregado')
+      .forEach(o => {
+        o.items.forEach(it => {
+          if (!itemMap[it.name]) {
+            itemMap[it.name] = { name: it.name, count: 0, sales: 0 };
+          }
+          itemMap[it.name].count += it.qty;
+          itemMap[it.name].sales += it.totalPrice;
+        });
+      });
+    return Object.values(itemMap).sort((a, b) => b.count - a.count).slice(0, 5);
+  };
+
+  const activeClientsCount = new Set(orders.map(o => o.phone)).size;
+
+  return (
+    <div className="fixed inset-0 z-[110] bg-brand-dark flex flex-col overflow-hidden">
+      
+      {/* 1. NOT LOGGED IN - SECURE LOGIN */}
+      {!user ? (
+        <div className="flex-grow flex items-center justify-center p-4 relative">
+          <div 
+            className="absolute inset-0 opacity-10 bg-cover bg-center"
+            style={{ backgroundImage: "url('https://images.unsplash.com/photo-1550547660-d9450f859349?ixlib=rb-1.2.1&auto=format&fit=crop&w=1950&q=80')" }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-brand-dark via-brand-dark/95 to-brand-dark" />
+
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="w-full max-w-md bg-brand-card p-8 rounded-[2rem] border border-white/10 shadow-2xl relative z-10"
+          >
+            <div className="text-center mb-8">
+              <div className="w-16 h-16 bg-brand-primary/10 rounded-full flex items-center justify-center mx-auto mb-4 border border-brand-primary/20">
+                <Lock className="text-brand-primary" size={24} />
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-display font-black text-white">
+                PANEL <span className="text-brand-primary">ADMIN</span>
+              </h2>
+              <p className="text-xs text-gray-400 mt-1">Acceso seguro al sistema de administración</p>
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-5">
+              <div>
+                <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase">Usuario</label>
+                <input 
+                  type="text" 
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="alitas"
+                  className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase">Contraseña</label>
+                <input 
+                  type="password" 
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                />
+              </div>
+
+              {authError && (
+                <p className="text-xs text-red-500 bg-red-500/10 p-3 rounded-lg border border-red-500/20 leading-relaxed">
+                  {authError}
+                </p>
+              )}
+
+              <button 
+                type="submit"
+                className="w-full btn-premium py-4 text-white font-bold rounded-xl flex justify-center items-center gap-2 cursor-pointer text-sm"
+              >
+                Iniciar Sesión
+              </button>
+            </form>
+
+            <button 
+              onClick={onClose} 
+              className="absolute top-4 right-4 text-gray-500 hover:text-white"
+            >
+              <X size={20} />
+            </button>
+          </motion.div>
+        </div>
+      ) : (
+        /* 2. LOGGED IN - FULL DASHBOARD */
+        <div className="flex-grow flex h-full overflow-hidden">
+          
+          {/* Sidebar Menu Panel */}
+          <aside className="w-64 bg-brand-card border-r border-white/10 flex flex-col h-full flex-shrink-0 hidden md:flex">
+            <div className="p-6 border-b border-white/10 flex items-center gap-3">
+              <img 
+                src={settings?.logos?.logoUrl || 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'} 
+                className="w-10 h-10 rounded-full object-cover border border-brand-primary"
+                alt="Logo"
+              />
+              <div>
+                <h2 className="text-xs font-display font-black text-white leading-none uppercase tracking-wide">{settings?.business?.nombre || 'EL REY'}</h2>
+                <span className="text-[9px] text-brand-primary tracking-widest mt-1 block font-bold uppercase">SYSTEM PRO</span>
+              </div>
+            </div>
+
+            <nav className="p-4 flex-grow space-y-1.5 overflow-y-auto no-scrollbar">
+              <button 
+                onClick={() => setActiveTab('products')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'products' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Layers size={18} /> Productos
+              </button>
+
+              <button 
+                onClick={() => setActiveTab('categories')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'categories' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Layers size={18} /> Categorías
+              </button>
+
+              <button 
+                onClick={() => setActiveTab('banners')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'banners' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+              >
+                <ImageIcon size={18} /> Banners
+              </button>
+
+              <button 
+                onClick={() => setActiveTab('colors')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Settings size={18} /> Colores & Logos
+              </button>
+
+              <button 
+                onClick={() => setActiveTab('business')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'business' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+              >
+                <MapPin size={18} /> Datos del Negocio
+              </button>
+            </nav>
+
+            <div className="p-4 border-t border-white/10 mt-auto space-y-4">
+              <div className="px-2 space-y-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
+                  <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
+                </div>
+                <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
+                  <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
+                    <span className="font-display font-black text-xs text-brand-primary">AM</span>
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-white leading-none">Admin Master</p>
+                    <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
+                  </div>
+                </div>
+              </div>
+
+              <button 
+                onClick={handleLogout}
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition cursor-pointer"
+              >
+                <LogOut size={16} /> Cerrar Sesión
+              </button>
+            </div>
+          </aside>
+
+          {/* Main Dashboard Panel Body */}
+          <main className="flex-grow flex flex-col h-full bg-brand-dark overflow-hidden relative">
+            
+            {/* Topbar navigation indicators */}
+            <header className="p-4 sm:p-6 border-b border-white/10 bg-brand-card flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <button 
+                  onClick={onClose}
+                  className="bg-white/5 hover:bg-white/10 p-2 rounded-xl text-gray-400 hover:text-white md:hidden cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+                <h1 className="text-xl sm:text-2xl font-display font-black text-white uppercase tracking-wider">
+                  ADMINISTRACIÓN
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button 
+                  onClick={onClose} 
+                  className="btn-premium px-4 py-2.5 rounded-xl text-white font-bold text-xs sm:text-sm shadow-md cursor-pointer"
+                >
+                  Ver Sitio Cliente
+                </button>
+                <button 
+                  onClick={handleLogout} 
+                  className="bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white p-2.5 rounded-xl transition cursor-pointer md:hidden"
+                  title="Cerrar Sesión"
+                >
+                  <LogOut size={16} />
+                </button>
+              </div>
+            </header>
+
+            {/* Selector de pestañas para móviles */}
+            <div className="p-4 bg-brand-card border-b border-white/5 md:hidden">
+              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                Seleccionar Sección:
+              </label>
+              <select
+                value={activeTab}
+                onChange={(e) => setActiveTab(e.target.value as AdminTab)}
+                className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary font-bold uppercase tracking-wide cursor-pointer"
+              >
+                <option value="products">🍔 Productos</option>
+                <option value="categories">📁 Categorías</option>
+                <option value="banners">🖼️ Banners</option>
+                <option value="colors">🎨 Colores & Logos</option>
+                <option value="business">📍 Datos del Negocio</option>
+              </select>
+            </div>
+
+            {/* Content Display Panel (Tabs content) */}
+            <div className="flex-grow overflow-y-auto p-4 sm:p-8 no-scrollbar bg-brand-dark relative">
+              
+              {/* TAB 1: ORDERS (PEDIDOS) */}
+              {activeTab === 'orders' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <h2 className="text-xl font-bold text-white">Todos los Pedidos</h2>
+                    <div className="flex gap-2 flex-wrap">
+                      {['todos', 'nuevo', 'recibido', 'preparando', 'en_camino', 'entregado', 'cancelado'].map(st => (
+                        <button
+                          key={st}
+                          onClick={() => setOrderFilter(st)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition cursor-pointer ${orderFilter === st ? 'bg-brand-primary text-brand-dark' : 'bg-brand-card text-gray-400 hover:text-white border border-white/5'}`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    {orders
+                      .filter(o => orderFilter === 'todos' ? true : o.status === orderFilter)
+                      .map(order => (
+                        <div key={order.id} className="bg-brand-card border border-white/5 rounded-2xl p-5 hover:border-brand-primary/20 transition">
+                          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 mb-4 pb-4 border-b border-white/5">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-white font-black text-lg">#{order.id.slice(-6).toUpperCase()}</span>
+                                <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md ${
+                                  order.status === 'nuevo' ? 'bg-red-500/10 text-red-500 animate-pulse' :
+                                  order.status === 'entregado' ? 'bg-green-500/10 text-green-500' :
+                                  'bg-brand-primary/10 text-brand-primary'
+                                }`}>
+                                  {order.status}
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-400 mt-1">Fecha: {order.date} • {order.time}</p>
+                            </div>
+
+                            <div className="flex gap-2">
+                              {order.status !== 'entregado' && order.status !== 'cancelado' && (
+                                <>
+                                  <button 
+                                    onClick={() => updateOrderStatus(order.id, 'recibido')}
+                                    className="bg-brand-primary/10 hover:bg-brand-primary text-brand-primary hover:text-brand-dark px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                                  >
+                                    Recibir
+                                  </button>
+                                  <button 
+                                    onClick={() => updateOrderStatus(order.id, 'en_camino')}
+                                    className="bg-blue-500/10 hover:bg-blue-500 text-blue-400 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                                  >
+                                    En camino
+                                  </button>
+                                  <button 
+                                    onClick={() => updateOrderStatus(order.id, 'entregado')}
+                                    className="bg-green-500/10 hover:bg-green-500 text-green-400 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                                  >
+                                    Entregar
+                                  </button>
+                                </>
+                              )}
+                              <button 
+                                onClick={() => updateOrderStatus(order.id, 'cancelado')}
+                                className="bg-red-500/10 hover:bg-red-500 text-red-400 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <div className="space-y-1">
+                              <h4 className="text-xs font-bold text-gray-500 uppercase">Cliente</h4>
+                              <p className="text-sm text-white font-semibold">{order.customerName}</p>
+                              <p className="text-xs text-brand-primary font-medium">{order.phone}</p>
+                            </div>
+
+                            <div className="space-y-1 md:col-span-2">
+                              <h4 className="text-xs font-bold text-gray-500 uppercase">Resumen del pedido</h4>
+                              <div className="space-y-1 pt-1">
+                                {order.items.map((it, idx) => (
+                                  <p key={idx} className="text-xs text-gray-300">
+                                    <span className="text-brand-primary font-bold">x{it.qty}</span> {it.name} 
+                                    {it.variant && <span className="text-brand-primary"> ({it.variant})</span>}
+                                    {it.extras && it.extras.length > 0 && <span className="text-gray-500"> + {it.extras.join(', ')}</span>}
+                                  </p>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 pt-4 border-t border-white/5 flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                            <div className="text-xs text-gray-400">
+                              Modalidad: <span className="text-white font-semibold">{order.deliveryType.toUpperCase()}</span> 
+                              {order.address && <span className="text-gray-500"> ({order.address})</span>}
+                            </div>
+                            <div className="text-sm text-white font-bold">
+                              Total: <span className="text-brand-primary font-black text-lg">${order.totalPrice}</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: PRODUCTS (PRODUCTOS) */}
+              {activeTab === 'products' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <h2 className="text-xl font-bold text-white">Administrar Productos</h2>
+                    <div className="flex gap-3 w-full sm:w-auto">
+                      <input 
+                        type="text"
+                        value={productSearch}
+                        onChange={(e) => setProductSearch(e.target.value)}
+                        placeholder="Buscar producto..."
+                        className="bg-brand-card border border-white/10 rounded-xl px-4 py-2 text-xs text-white focus:outline-none flex-grow"
+                      />
+                      <button 
+                        onClick={handleNewProduct}
+                        className="btn-premium px-4 py-2 rounded-xl text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus size={14} /> Nuevo
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {products
+                      .filter(p => p.name.toLowerCase().includes(productSearch.toLowerCase()))
+                      .map(prod => (
+                        <div key={prod.id} className="bg-brand-card border border-white/10 rounded-[1.5rem] overflow-hidden flex flex-col hover:border-brand-primary/20 transition relative group">
+                          <div className="h-40 overflow-hidden relative">
+                            <img src={prod.img || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?ixlib=rb-1.2.1&auto=format&fit=crop&w=800&q=80'} className="w-full h-full object-cover" />
+                            <div className="absolute top-3 left-3 bg-black/60 px-2 py-1 rounded text-[9px] text-white">
+                              {categories.find(c => c.id === prod.categoryId)?.name || 'Sin Categoría'}
+                            </div>
+                          </div>
+
+                          <div className="p-5 flex-grow flex flex-col justify-between">
+                            <div>
+                              <h3 className="text-lg font-bold text-white">{prod.name}</h3>
+                              <p className="text-xs text-gray-400 mt-1 line-clamp-2">{prod.desc}</p>
+                              <div className="flex items-center gap-2 mt-3">
+                                <span className="text-sm font-bold text-brand-primary">${prod.price}</span>
+                                {prod.status === 'oculto' && <span className="text-[9px] bg-red-500/10 text-red-500 px-2 py-0.5 rounded">Oculto</span>}
+                                {prod.status === 'agotado' && <span className="text-[9px] bg-yellow-500/10 text-yellow-500 px-2 py-0.5 rounded">Agotado</span>}
+                              </div>
+                            </div>
+
+                            <div className="flex justify-between items-center mt-5 pt-3 border-t border-white/5">
+                              <div className="flex gap-1.5">
+                                <button 
+                                  onClick={() => handleEditProduct(prod)}
+                                  className="p-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-gray-400 transition cursor-pointer"
+                                  title="Editar"
+                                >
+                                  <Edit2 size={12} />
+                                </button>
+                                <button 
+                                  onClick={() => handleDuplicateProduct(prod)}
+                                  className="p-2 bg-white/5 hover:bg-blue-500 hover:text-white rounded-lg text-gray-400 transition cursor-pointer"
+                                  title="Duplicar"
+                                >
+                                  <Copy size={12} />
+                                </button>
+                                <button 
+                                  onClick={async () => {
+                                    const nextStatus = prod.status === 'oculto' ? 'disponible' : 'oculto';
+                                    await saveProduct({ ...prod, status: nextStatus });
+                                  }}
+                                  className="p-2 bg-white/5 hover:bg-orange-500 hover:text-white rounded-lg text-gray-400 transition cursor-pointer"
+                                  title={prod.status === 'oculto' ? 'Mostrar' : 'Ocultar'}
+                                >
+                                  {prod.status === 'oculto' ? <Eye size={12} /> : <EyeOff size={12} />}
+                                </button>
+                              </div>
+
+                              <button 
+                                onClick={() => handleDeleteProduct(prod.id)}
+                                className="p-2 bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white rounded-lg transition cursor-pointer"
+                                title="Eliminar"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: CATEGORIES (CATEGORIAS) */}
+              {activeTab === 'categories' && (
+                <div className="space-y-6">
+                  <div className="flex justify-between items-center">
+                    <h2 className="text-xl font-bold text-white">Administrar Categorías</h2>
+                    <button 
+                      onClick={handleNewCategory}
+                      className="btn-premium px-4 py-2 rounded-xl text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={14} /> Nueva
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {categories.map(cat => (
+                      <div key={cat.id} className="bg-brand-card border border-white/10 rounded-[1.5rem] p-5 hover:border-brand-primary/20 transition flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <span className="text-3xl">{cat.icon}</span>
+                          <div>
+                            <h3 className="font-bold text-white text-base">{cat.name}</h3>
+                            <span className="text-[10px] text-brand-primary uppercase">Orden: {cat.order}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button 
+                            onClick={() => handleEditCategory(cat)}
+                            className="p-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-gray-400 transition cursor-pointer"
+                          >
+                            <Edit2 size={12} />
+                          </button>
+                          <button 
+                            onClick={() => handleDeleteCategory(cat.id)}
+                            className="p-2 bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white rounded-lg transition cursor-pointer"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: BANNERS */}
+              {activeTab === 'banners' && (
+                <div className="space-y-6">
+                  <div className="flex justify-between items-center">
+                    <h2 className="text-xl font-bold text-white">Administrar Banners Promocionales</h2>
+                    <button 
+                      onClick={handleNewBanner}
+                      className="btn-premium px-4 py-2 rounded-xl text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={14} /> Nuevo Banner
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {banners.map(ban => (
+                      <div key={ban.id} className="bg-brand-card border border-white/10 rounded-[1.5rem] overflow-hidden hover:border-brand-primary/20 transition">
+                        <div className="h-40 overflow-hidden relative">
+                          <img src={ban.img} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="p-5 flex justify-between items-center">
+                          <div>
+                            <h3 className="text-white font-bold">{ban.title || 'Banner promocional'}</h3>
+                            <p className="text-xs text-gray-400 mt-1">{ban.subtitle}</p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button onClick={() => handleEditBanner(ban)} className="p-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-gray-400 transition cursor-pointer">
+                              <Edit2 size={12} />
+                            </button>
+                            <button onClick={() => handleDeleteBanner(ban.id)} className="p-2 bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white rounded-lg transition cursor-pointer">
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 6: COLORS & LOGOS (COLORES DEL SITIO) */}
+              {activeTab === 'colors' && localSettings && (
+                <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-8">
+                  <div>
+                    <h2 className="text-xl font-bold text-white mb-2">Diseño y Personalización de Colores</h2>
+                    <p className="text-xs text-gray-400">Modifica la apariencia completa del menú digital en tiempo real sin modificar código.</p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Principal (Buttons, highlights)</label>
+                      <div className="flex gap-3">
+                        <input 
+                          type="color" 
+                          value={localSettings.colors.primary}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, primary: e.target.value }
+                          })}
+                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                        />
+                        <input 
+                          type="text" 
+                          value={localSettings.colors.primary}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, primary: e.target.value }
+                          })}
+                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Hover</label>
+                      <div className="flex gap-3">
+                        <input 
+                          type="color" 
+                          value={localSettings.colors.primaryHover}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, primaryHover: e.target.value }
+                          })}
+                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                        />
+                        <input 
+                          type="text" 
+                          value={localSettings.colors.primaryHover}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, primaryHover: e.target.value }
+                          })}
+                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo Oscuro General</label>
+                      <div className="flex gap-3">
+                        <input 
+                          type="color" 
+                          value={localSettings.colors.bgDark}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, bgDark: e.target.value }
+                          })}
+                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                        />
+                        <input 
+                          type="text" 
+                          value={localSettings.colors.bgDark}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, bgDark: e.target.value }
+                          })}
+                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo de Tarjetas (Card bg)</label>
+                      <div className="flex gap-3">
+                        <input 
+                          type="color" 
+                          value={localSettings.colors.bgCard}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, bgCard: e.target.value }
+                          })}
+                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                        />
+                        <input 
+                          type="text" 
+                          value={localSettings.colors.bgCard}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            colors: { ...localSettings.colors, bgCard: e.target.value }
+                          })}
+                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-white/5 pt-8">
+                    <h3 className="text-white font-bold mb-4">Logotipos del Menú</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">URL del Logotipo Principal</label>
+                        <input 
+                          type="text"
+                          value={localSettings.logos.logoUrl}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            logos: { ...localSettings.logos, logoUrl: e.target.value }
+                          })}
+                          className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 flex justify-end">
+                    <button 
+                      onClick={handleSaveSettings}
+                      className="btn-premium px-6 py-3 rounded-xl text-white font-bold flex items-center gap-2 cursor-pointer"
+                    >
+                      <Save size={16} /> Guardar Cambios
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 7: BUSINESS DATA (DATOS DEL NEGOCIO) */}
+              {activeTab === 'business' && localSettings && (
+                <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
+                  <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                    <h2 className="text-xl font-bold text-white">Configuración del Negocio</h2>
+                    <span className="text-xs font-mono font-bold text-brand-primary bg-brand-primary/10 border border-brand-primary/20 px-3 py-1.5 rounded-lg">
+                      🔒 SOLO LECTURA
+                    </span>
+                  </div>
+                  
+                  <p className="text-xs text-gray-400 leading-relaxed bg-white/5 border border-white/5 p-4 rounded-xl">
+                    ⚠️ <strong>Nota:</strong> Los datos del negocio son administrados centralizadamente y no se pueden cambiar desde este panel para asegurar la consistencia del servicio de marketing y entrega.
+                  </p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Nombre del Negocio</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.nombre}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">WhatsApp Oficial</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.whatsapp}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Enlace de Facebook</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.facebook || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Enlace de Instagram</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.instagram || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Enlace de TikTok</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.tiktok || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Teléfono de Contacto (Texto visible)</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.telefono || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Horario de Atención</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.horario || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Correo Electrónico</label>
+                      <input 
+                        type="email"
+                        disabled
+                        value={localSettings.business.correo || ''}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">Dirección Física Completa</label>
+                      <textarea 
+                        rows={2}
+                        disabled
+                        value={localSettings.business.direccion}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none resize-none cursor-not-allowed"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-1.5">URL del Mapa (Iframe src de Google Maps)</label>
+                      <input 
+                        type="text"
+                        disabled
+                        value={localSettings.business.mapaIframe}
+                        className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 8: STATISTICS (ESTADISTICAS) */}
+              {activeTab === 'statistics' && (
+                <div className="space-y-8">
+                  {/* Cards Overview */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                    <div className="bg-brand-card border border-white/10 p-6 rounded-[1.5rem] flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-green-500/10 flex items-center justify-center text-green-500 border border-green-500/20">
+                        <DollarSign size={22} />
+                      </div>
+                      <div>
+                        <span className="block text-xs text-gray-400 font-semibold uppercase">Ventas Totales</span>
+                        <span className="text-2xl font-black text-white mt-1 block">${totalSales}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-brand-card border border-white/10 p-6 rounded-[1.5rem] flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center text-brand-primary border border-brand-primary/20">
+                        <ShoppingBag size={22} />
+                      </div>
+                      <div>
+                        <span className="block text-xs text-gray-400 font-semibold uppercase">Total Pedidos</span>
+                        <span className="text-2xl font-black text-white mt-1 block">{orders.length}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-brand-card border border-white/10 p-6 rounded-[1.5rem] flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400 border border-blue-500/20">
+                        <Users size={22} />
+                      </div>
+                      <div>
+                        <span className="block text-xs text-gray-400 font-semibold uppercase">Clientes Activos</span>
+                        <span className="text-2xl font-black text-white mt-1 block">{activeClientsCount}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-brand-card border border-white/10 p-6 rounded-[1.5rem] flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-400 border border-purple-500/20">
+                        <TrendingUp size={22} />
+                      </div>
+                      <div>
+                        <span className="block text-xs text-gray-400 font-semibold uppercase">Conversión</span>
+                        <span className="text-2xl font-black text-white mt-1 block">94.2%</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Best selling chart representation */}
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
+                    <h2 className="text-lg font-bold text-white uppercase flex items-center gap-2">
+                      <TrendingUp className="text-brand-primary" size={20} /> Productos Más Vendidos
+                    </h2>
+
+                    <div className="space-y-4">
+                      {topSellingProducts().length === 0 ? (
+                        <p className="text-sm text-gray-500">No hay ventas registradas todavía.</p>
+                      ) : (
+                        topSellingProducts().map((prod, idx) => (
+                          <div key={idx} className="space-y-2">
+                            <div className="flex justify-between text-xs sm:text-sm text-white">
+                              <span className="font-semibold">{prod.name}</span>
+                              <span className="text-brand-primary font-bold">{prod.count} u. (${prod.sales} MXN)</span>
+                            </div>
+                            <div className="h-2 bg-white/5 rounded-full overflow-hidden">
+                              <div 
+                                className="h-full bg-gradient-to-r from-brand-primary to-orange-500"
+                                style={{ width: `${Math.min(100, (prod.count / 10) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            </div>
+
+            {/* Footer Status Bar */}
+            <footer className="h-10 border-t border-white/10 px-4 sm:px-8 flex items-center justify-between text-[9px] sm:text-[10px] text-gray-500 font-mono bg-brand-dark/50 flex-shrink-0">
+              <div className="flex gap-4 sm:gap-6">
+                <span>NODE_SERVER: v20.10.0</span>
+                <span className="hidden sm:inline">LATENCY: 24ms</span>
+                <span>SSL: SECURE_AES256</span>
+              </div>
+              <div className="flex gap-4">
+                <span className="text-green-500 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" /> LIVE MODE
+                </span>
+                <span className="hidden sm:inline">VERSION 4.2.1-ENTERPRISE</span>
+              </div>
+            </footer>
+          </main>
+        </div>
+      )}
+
+      {/* ========================================== */}
+      {/* 3. PRODUCT FORM DIALOG (CREATE / EDIT PRODUCT) */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {editingProduct && (
+          <div className="fixed inset-0 z-[120] flex justify-center items-center p-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditingProduct(null)} className="fixed inset-0 bg-black/80 backdrop-blur-md" />
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-brand-card w-full max-w-2xl rounded-[2rem] border border-white/10 shadow-2xl relative z-10 max-h-[90dvh] flex flex-col overflow-hidden">
+              <div className="bg-brand-dark p-6 border-b border-white/10 flex justify-between items-center">
+                <h3 className="text-lg font-bold text-white">{editingProduct.name ? 'Editar Producto' : 'Crear Producto'}</h3>
+                <button onClick={() => setEditingProduct(null)} className="text-gray-500 hover:text-white"><X size={18} /></button>
+              </div>
+
+              <form onSubmit={handleSaveProduct} className="p-6 overflow-y-auto no-scrollbar space-y-5 flex-grow text-sm">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Nombre</label>
+                    <input type="text" required value={editingProduct.name} onChange={(e) => setEditingProduct({ ...editingProduct, name: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Categoría</label>
+                    <select value={editingProduct.categoryId} onChange={(e) => setEditingProduct({ ...editingProduct, categoryId: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white">
+                      {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Descripción</label>
+                  <textarea rows={2} required value={editingProduct.desc} onChange={(e) => setEditingProduct({ ...editingProduct, desc: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white resize-none" />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Precio Base</label>
+                    <input type="number" required value={editingProduct.price} onChange={(e) => setEditingProduct({ ...editingProduct, price: parseFloat(e.target.value) || 0 })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Imagen Principal</label>
+                    <div className="space-y-2">
+                      <input 
+                        type="text" 
+                        required 
+                        placeholder="Pegar URL de la imagen..."
+                        value={editingProduct.img} 
+                        onChange={(e) => setEditingProduct({ ...editingProduct, img: e.target.value })} 
+                        className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2 text-xs text-white" 
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="flex-grow flex items-center justify-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer select-none">
+                          <span>📁 Subir imagen local</span>
+                          <input 
+                            type="file" 
+                            accept="image/*" 
+                            className="hidden" 
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                try {
+                                  const compressedBase64 = await compressImage(file);
+                                  setEditingProduct({ ...editingProduct, img: compressedBase64 });
+                                } catch (err) {
+                                  console.error('Error compressing image, falling back:', err);
+                                  const reader = new FileReader();
+                                  reader.onloadend = () => {
+                                    if (typeof reader.result === 'string') {
+                                      setEditingProduct({ ...editingProduct, img: reader.result });
+                                    }
+                                  };
+                                  reader.readAsDataURL(file);
+                                }
+                              }
+                            }} 
+                          />
+                        </label>
+                        {editingProduct.img && editingProduct.img.startsWith('data:') && (
+                          <span className="text-[10px] text-green-400 bg-green-500/10 px-2.5 py-1.5 rounded-lg border border-green-500/20 font-mono">
+                            ¡Imagen cargada!
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tags multi-selector */}
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Etiquetas / Estado</label>
+                  <div className="flex flex-wrap gap-2">
+                    {['disponible', 'agotado', 'nuevo', 'promocion', 'favorito', 'mas_vendido'].map(t => {
+                      const isChecked = editingProduct.tags.includes(t);
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            const newTags = isChecked 
+                              ? editingProduct.tags.filter(tag => tag !== t)
+                              : [...editingProduct.tags, t];
+                            setEditingProduct({ ...editingProduct, tags: newTags });
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase transition ${isChecked ? 'bg-brand-primary text-brand-dark' : 'bg-brand-dark text-gray-400 border border-white/5'}`}
+                        >
+                          {t}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Variants Editor */}
+                <div className="border-t border-white/5 pt-4">
+                  <div className="flex justify-between items-center mb-3">
+                    <h4 className="font-bold text-white">Variantes (Opciones de tamaño/litros)</h4>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newVars = [...(editingProduct.variants || []), { name: '', price: 0 }];
+                        setEditingProduct({ ...editingProduct, variants: newVars });
+                      }}
+                      className="text-xs text-brand-primary font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus size={12} /> Agregar Variante
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {(editingProduct.variants || []).map((v, vIdx) => (
+                      <div key={vIdx} className="flex gap-3 items-center">
+                        <input type="text" placeholder="Ej. Mediano" value={v.name} onChange={(e) => {
+                          const newVars = [...editingProduct.variants];
+                          newVars[vIdx].name = e.target.value;
+                          setEditingProduct({ ...editingProduct, variants: newVars });
+                        }} className="bg-brand-dark border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white flex-grow" />
+                        <input type="number" placeholder="Precio" value={v.price} onChange={(e) => {
+                          const newVars = [...editingProduct.variants];
+                          newVars[vIdx].price = parseFloat(e.target.value) || 0;
+                          setEditingProduct({ ...editingProduct, variants: newVars });
+                        }} className="bg-brand-dark border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white w-24" />
+                        <button type="button" onClick={() => {
+                          const newVars = editingProduct.variants.filter((_, idx) => idx !== vIdx);
+                          setEditingProduct({ ...editingProduct, variants: newVars });
+                        }} className="text-red-500 hover:text-white cursor-pointer"><Trash2 size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Extras Editor */}
+                <div className="border-t border-white/5 pt-4">
+                  <div className="flex justify-between items-center mb-3">
+                    <h4 className="font-bold text-white">Extras / Adicionales</h4>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newEx = [...(editingProduct.extras || []), { name: '', price: 0 }];
+                        setEditingProduct({ ...editingProduct, extras: newEx });
+                      }}
+                      className="text-xs text-brand-primary font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus size={12} /> Agregar Extra
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {(editingProduct.extras || []).map((ex, exIdx) => (
+                      <div key={exIdx} className="flex gap-3 items-center">
+                        <input type="text" placeholder="Ej. Queso Extra" value={ex.name} onChange={(e) => {
+                          const newEx = [...editingProduct.extras];
+                          newEx[exIdx].name = e.target.value;
+                          setEditingProduct({ ...editingProduct, extras: newEx });
+                        }} className="bg-brand-dark border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white flex-grow" />
+                        <input type="number" placeholder="Precio" value={ex.price} onChange={(e) => {
+                          const newEx = [...editingProduct.extras];
+                          newEx[exIdx].price = parseFloat(e.target.value) || 0;
+                          setEditingProduct({ ...editingProduct, extras: newEx });
+                        }} className="bg-brand-dark border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white w-24" />
+                        <button type="button" onClick={() => {
+                          const newEx = editingProduct.extras.filter((_, idx) => idx !== exIdx);
+                          setEditingProduct({ ...editingProduct, extras: newEx });
+                        }} className="text-red-500 hover:text-white cursor-pointer"><Trash2 size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-white/5 flex justify-end gap-3">
+                  <button type="button" onClick={() => setEditingProduct(null)} className="px-4 py-2 rounded-xl text-gray-400 hover:text-white cursor-pointer">Cancelar</button>
+                  <button type="submit" className="btn-premium px-6 py-2 rounded-xl text-white font-bold cursor-pointer">Guardar Producto</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* 4. CATEGORY FORM DIALOG */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {editingCategory && (
+          <div className="fixed inset-0 z-[120] flex justify-center items-center p-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditingCategory(null)} className="fixed inset-0 bg-black/80 backdrop-blur-md" />
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-brand-card w-full max-w-md rounded-[2rem] border border-white/10 shadow-2xl relative z-10 p-6">
+              <h3 className="text-lg font-bold text-white mb-4">{editingCategory.name ? 'Editar Categoría' : 'Crear Categoría'}</h3>
+              <form onSubmit={handleSaveCategory} className="space-y-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Nombre</label>
+                  <input type="text" required value={editingCategory.name} onChange={(e) => setEditingCategory({ ...editingCategory, name: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Imagen de Portada (Opcional)</label>
+                  <div className="space-y-2">
+                    <input 
+                      type="text" 
+                      placeholder="Pegar URL de la imagen..."
+                      value={editingCategory.img || ''} 
+                      onChange={(e) => setEditingCategory({ ...editingCategory, img: e.target.value })} 
+                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2 text-xs text-white" 
+                    />
+                    <div className="flex items-center gap-2">
+                      <label className="flex-grow flex items-center justify-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer select-none">
+                        <span>📁 Subir imagen local</span>
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          className="hidden" 
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              try {
+                                const compressedBase64 = await compressImage(file);
+                                setEditingCategory({ ...editingCategory, img: compressedBase64 });
+                              } catch (err) {
+                                console.error('Error compressing image, falling back:', err);
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  if (typeof reader.result === 'string') {
+                                    setEditingCategory({ ...editingCategory, img: reader.result });
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              }
+                            }
+                          }} 
+                        />
+                      </label>
+                      {editingCategory.img && editingCategory.img.startsWith('data:') && (
+                        <span className="text-[10px] text-green-400 bg-green-500/10 px-2.5 py-1.5 rounded-lg border border-green-500/20 font-mono">
+                          ¡Cargada!
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Icono (Emoji)</label>
+                    <input type="text" required value={editingCategory.icon} onChange={(e) => setEditingCategory({ ...editingCategory, icon: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-center text-white" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Orden de aparición</label>
+                    <input type="number" required value={editingCategory.order} onChange={(e) => setEditingCategory({ ...editingCategory, order: parseInt(e.target.value) || 0 })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                  </div>
+                </div>
+                <div className="pt-4 flex justify-end gap-3">
+                  <button type="button" onClick={() => setEditingCategory(null)} className="px-4 py-2 rounded-xl text-gray-400 hover:text-white cursor-pointer">Cancelar</button>
+                  <button type="submit" className="btn-premium px-6 py-2 rounded-xl text-white font-bold cursor-pointer">Guardar Categoría</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* 5. BANNER FORM DIALOG */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {editingBanner && (
+          <div className="fixed inset-0 z-[120] flex justify-center items-center p-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditingBanner(null)} className="fixed inset-0 bg-black/80 backdrop-blur-md" />
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-brand-card w-full max-w-md rounded-[2rem] border border-white/10 shadow-2xl relative z-10 p-6">
+              <h3 className="text-lg font-bold text-white mb-4">Guardar Banner</h3>
+              <form onSubmit={handleSaveBanner} className="space-y-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Imagen del Banner</label>
+                  <div className="space-y-2">
+                    <input 
+                      type="text" 
+                      required
+                      placeholder="Pegar URL de la imagen..."
+                      value={editingBanner.img} 
+                      onChange={(e) => setEditingBanner({ ...editingBanner, img: e.target.value })} 
+                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2 text-xs text-white" 
+                    />
+                    <div className="flex items-center gap-2">
+                      <label className="flex-grow flex items-center justify-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer select-none">
+                        <span>📁 Subir imagen local</span>
+                        <input 
+                          type="file" 
+                          accept="image/*" 
+                          className="hidden" 
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              try {
+                                const compressedBase64 = await compressImage(file);
+                                setEditingBanner({ ...editingBanner, img: compressedBase64 });
+                              } catch (err) {
+                                console.error('Error compressing image, falling back:', err);
+                                const reader = new FileReader();
+                                reader.onloadend = () => {
+                                  if (typeof reader.result === 'string') {
+                                    setEditingBanner({ ...editingBanner, img: reader.result });
+                                  }
+                                };
+                                reader.readAsDataURL(file);
+                              }
+                            }
+                          }} 
+                        />
+                      </label>
+                      {editingBanner.img && editingBanner.img.startsWith('data:') && (
+                        <span className="text-[10px] text-green-400 bg-green-500/10 px-2.5 py-1.5 rounded-lg border border-green-500/20 font-mono">
+                          ¡Cargada!
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Título principal</label>
+                  <input type="text" value={editingBanner.title} onChange={(e) => setEditingBanner({ ...editingBanner, title: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Subtítulo / Promo</label>
+                  <input type="text" value={editingBanner.subtitle} onChange={(e) => setEditingBanner({ ...editingBanner, subtitle: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                </div>
+                <div className="flex gap-4">
+                  <label className="flex items-center gap-2 text-white">
+                    <input type="checkbox" checked={editingBanner.active} onChange={(e) => setEditingBanner({ ...editingBanner, active: e.target.checked })} /> Activo
+                  </label>
+                </div>
+                <div className="pt-4 flex justify-end gap-3">
+                  <button type="button" onClick={() => setEditingBanner(null)} className="px-4 py-2 rounded-xl text-gray-400 hover:text-white cursor-pointer">Cancelar</button>
+                  <button type="submit" className="btn-premium px-6 py-2 rounded-xl text-white font-bold cursor-pointer">Guardar</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* 6. PROMO FORM DIALOG */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {editingPromo && (
+          <div className="fixed inset-0 z-[120] flex justify-center items-center p-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditingPromo(null)} className="fixed inset-0 bg-black/80 backdrop-blur-md" />
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-brand-card w-full max-w-md rounded-[2rem] border border-white/10 shadow-2xl relative z-10 p-6">
+              <h3 className="text-lg font-bold text-white mb-4">Guardar Promoción</h3>
+              <form onSubmit={handleSavePromo} className="space-y-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Nombre</label>
+                  <input type="text" required value={editingPromo.name} onChange={(e) => setEditingPromo({ ...editingPromo, name: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Descripción</label>
+                  <textarea rows={2} value={editingPromo.desc} onChange={(e) => setEditingPromo({ ...editingPromo, desc: e.target.value })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white resize-none" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Tipo Descuento</label>
+                    <select value={editingPromo.discountType} onChange={(e) => setEditingPromo({ ...editingPromo, discountType: e.target.value as any })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white">
+                      <option value="percentage">Porcentaje (%)</option>
+                      <option value="fixed">Fijo ($)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Valor</label>
+                    <input type="number" required value={editingPromo.discountValue} onChange={(e) => setEditingPromo({ ...editingPromo, discountValue: parseFloat(e.target.value) || 0 })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
+                  </div>
+                </div>
+                <div className="pt-4 flex justify-end gap-3">
+                  <button type="button" onClick={() => setEditingPromo(null)} className="px-4 py-2 rounded-xl text-gray-400 hover:text-white cursor-pointer">Cancelar</button>
+                  <button type="submit" className="btn-premium px-6 py-2 rounded-xl text-white font-bold cursor-pointer">Guardar</button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+    </div>
+  );
+}

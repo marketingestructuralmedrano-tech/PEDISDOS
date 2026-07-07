@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global settings and color variables for the application",
+      "type": "object",
+      "properties": {
+        "colors": { "type": "object" },
+        "logos": { "type": "object" },
+        "business": { "type": "object" },
+        "config": { "type": "object" },
+        "audio": { "type": "object" },
+        "seo": { "type": "object" }
+      }
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Category for items on the menu",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "icon": { "type": "string" },
+        "order": { "type": "number" },
+        "activo": { "type": "boolean" }
+      }
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Menu product item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "name": { "type": "string" },
+        "desc": { "type": "string" },
+        "price": { "type": "number" },
+        "img": { "type": "string" },
+        "gallery": { "type": "array" },
+        "tags": { "type": "array" },
+        "status": { "type": "string" },
+        "order": { "type": "number" },
+        "variants": { "type": "array" },
+        "extras": { "type": "array" }
+      }
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Promo banner shown in Hero carousel",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "img": { "type": "string" },
+        "link": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "Promotion": {
+      "title": "Promotion",
+      "description": "Special promo or coupon shown in modal/banner",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "desc": { "type": "string" },
+        "code": { "type": "string" },
+        "discount": { "type": "number" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customerName": { "type": "string" },
+        "phone": { "type": "string" },
+        "items": { "type": "array" },
+        "totalPrice": { "type": "number" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "status": { "type": "string" },
+        "comments": { "type": "string" },
+        "deliveryType": { "type": "string" },
+        "address": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "cashChangeFor": { "type": "number" }
+      }
+    }
+  },
+  "firestore": {
+    "settings/{settingsId}": {
+      "schema": "SiteSettings",
+      "description": "Global settings"
+    },
+    "categories/{categoryId}": {
+      "schema": "Category",
+      "description": "Menu categories"
+    },
+    "products/{productId}": {
+      "schema": "Product",
+      "description": "Menu products"
+    },
+    "banners/{bannerId}": {
+      "schema": "Banner",
+      "description": "Promo banners"
+    },
+    "promotions/{promoId}": {
+      "schema": "Promotion",
+      "description": "Active promotions"
+    },
+    "orders/{orderId}": {
+      "schema": "Order",
+      "description": "Customer orders"
+    }
+  }
+}
