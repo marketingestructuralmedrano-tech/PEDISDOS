@@ -254,3 +254,81 @@ export async function deleteOrder(orderId: string) {
     handleFirestoreError(error, OperationType.DELETE, `orders/${orderId}`);
   }
 }
+
+// --- POS SYNC FUNCTIONS ---
+
+// Subscribe to POS Orders
+export function subscribeToPOSOrders(onUpdate: (orders: any[]) => void) {
+  const q = query(collection(db, 'pos_orders'), orderBy('date', 'desc'));
+  return onSnapshot(q, (snapshot) => {
+    const list: any[] = [];
+    snapshot.forEach((doc) => {
+      list.push({ id: doc.id, ...doc.data() });
+    });
+    onUpdate(list);
+  }, (error) => {
+    handleFirestoreError(error, OperationType.LIST, 'pos_orders');
+  });
+}
+
+// Save or Update POS Order
+export async function savePOSOrder(order: any) {
+  try {
+    await setDoc(doc(db, 'pos_orders', order.id), order);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `pos_orders/${order.id}`);
+  }
+}
+
+// Subscribe to POS Cash Sessions
+export function subscribeToPOSSessions(onUpdate: (sessions: any[]) => void) {
+  return onSnapshot(collection(db, 'pos_sessions'), (snapshot) => {
+    const list: any[] = [];
+    snapshot.forEach((doc) => {
+      list.push({ id: doc.id, ...doc.data() });
+    });
+    onUpdate(list);
+  }, (error) => {
+    handleFirestoreError(error, OperationType.LIST, 'pos_sessions');
+  });
+}
+
+// Save or Update POS Cash Session
+export async function savePOSSession(session: any) {
+  try {
+    await setDoc(doc(db, 'pos_sessions', session.id), session);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `pos_sessions/${session.id}`);
+  }
+}
+
+// Subscribe to POS Open Tabs
+export function subscribeToOpenTabs(onUpdate: (tabs: any[]) => void) {
+  return onSnapshot(collection(db, 'pos_opentabs'), (snapshot) => {
+    const list: any[] = [];
+    snapshot.forEach((doc) => {
+      list.push({ id: doc.id, ...doc.data() });
+    });
+    onUpdate(list);
+  }, (error) => {
+    handleFirestoreError(error, OperationType.LIST, 'pos_opentabs');
+  });
+}
+
+// Save or Update POS Open Tab
+export async function saveOpenTab(tab: any) {
+  try {
+    await setDoc(doc(db, 'pos_opentabs', tab.id), tab);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `pos_opentabs/${tab.id}`);
+  }
+}
+
+// Delete POS Open Tab (when closed/paid)
+export async function deleteOpenTab(id: string) {
+  try {
+    await deleteDoc(doc(db, 'pos_opentabs', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `pos_opentabs/${id}`);
+  }
+}

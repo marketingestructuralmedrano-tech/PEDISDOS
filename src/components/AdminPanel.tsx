@@ -22,6 +22,7 @@ import {
   deleteProduct, saveBanner, deleteBanner, savePromotion, 
   deletePromotion, updateOrderStatus, deleteOrder 
 } from '../lib/db-service';
+import POSModule from './POSModule';
 
 function compressImage(file: File, maxWidth = 800, maxHeight = 800, quality = 0.75): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -76,7 +77,7 @@ interface AdminPanelProps {
   settings: SiteSettings;
 }
 
-type AdminTab = 'products' | 'categories' | 'banners' | 'colors' | 'business';
+type AdminTab = 'products' | 'categories' | 'banners' | 'colors' | 'business' | 'orders' | 'pos';
 
 export default function AdminPanel({
   isOpen,
@@ -396,137 +397,171 @@ export default function AdminPanel({
         <div className="flex-grow flex h-full overflow-hidden">
           
           {/* Sidebar Menu Panel */}
-          <aside className="w-64 bg-brand-card border-r border-white/10 flex flex-col h-full flex-shrink-0 hidden md:flex">
-            <div className="p-6 border-b border-white/10 flex items-center gap-3">
-              <img 
-                src={settings?.logos?.logoUrl || 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'} 
-                className="w-10 h-10 rounded-full object-cover border border-brand-primary"
-                alt="Logo"
-              />
-              <div>
-                <h2 className="text-xs font-display font-black text-white leading-none uppercase tracking-wide">{settings?.business?.nombre || 'EL REY'}</h2>
-                <span className="text-[9px] text-brand-primary tracking-widest mt-1 block font-bold uppercase">SYSTEM PRO</span>
-              </div>
-            </div>
-
-            <nav className="p-4 flex-grow space-y-1.5 overflow-y-auto no-scrollbar">
-              <button 
-                onClick={() => setActiveTab('products')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'products' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-              >
-                <Layers size={18} /> Productos
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('categories')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'categories' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-              >
-                <Layers size={18} /> Categorías
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('banners')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'banners' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-              >
-                <ImageIcon size={18} /> Banners
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('colors')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-              >
-                <Settings size={18} /> Colores & Logos
-              </button>
-
-              <button 
-                onClick={() => setActiveTab('business')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'business' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-              >
-                <MapPin size={18} /> Datos del Negocio
-              </button>
-            </nav>
-
-            <div className="p-4 border-t border-white/10 mt-auto space-y-4">
-              <div className="px-2 space-y-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
-                  <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
-                </div>
-                <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
-                  <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
-                    <span className="font-display font-black text-xs text-brand-primary">AM</span>
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-white leading-none">Admin Master</p>
-                    <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
-                  </div>
+          {activeTab !== 'pos' && (
+            <aside className="w-64 bg-brand-card border-r border-white/10 flex flex-col h-full flex-shrink-0 hidden md:flex">
+              <div className="p-6 border-b border-white/10 flex items-center gap-3">
+                <img 
+                  src={settings?.logos?.logoUrl || 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'} 
+                  className="w-10 h-10 rounded-full object-cover border border-brand-primary"
+                  alt="Logo"
+                />
+                <div>
+                  <h2 className="text-xs font-display font-black text-white leading-none uppercase tracking-wide">{settings?.business?.nombre || 'EL REY'}</h2>
+                  <span className="text-[9px] text-brand-primary tracking-widest mt-1 block font-bold uppercase">SYSTEM PRO</span>
                 </div>
               </div>
 
-              <button 
-                onClick={handleLogout}
-                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition cursor-pointer"
-              >
-                <LogOut size={16} /> Cerrar Sesión
-              </button>
-            </div>
-          </aside>
+              <nav className="p-4 flex-grow space-y-1.5 overflow-y-auto no-scrollbar">
+                <button 
+                  onClick={() => setActiveTab('pos')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'pos' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <DollarSign size={18} /> Punto de Venta (POS)
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('orders')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'orders' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <ShoppingCart size={18} /> Pedidos Online
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('products')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'products' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <Layers size={18} /> Productos
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('categories')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'categories' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <Layers size={18} /> Categorías
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('banners')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'banners' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <ImageIcon size={18} /> Banners
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('colors')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <Settings size={18} /> Colores & Logos
+                </button>
+
+                <button 
+                  onClick={() => setActiveTab('business')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'business' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+                >
+                  <MapPin size={18} /> Datos del Negocio
+                </button>
+              </nav>
+
+              <div className="p-4 border-t border-white/10 mt-auto space-y-4">
+                <div className="px-2 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
+                    <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
+                  </div>
+                  <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
+                    <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
+                      <span className="font-display font-black text-xs text-brand-primary">AM</span>
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-white leading-none">Admin Master</p>
+                      <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
+                    </div>
+                  </div>
+                </div>
+
+                <button 
+                  onClick={handleLogout}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition cursor-pointer"
+                >
+                  <LogOut size={16} /> Cerrar Sesión
+                </button>
+              </div>
+            </aside>
+          )}
 
           {/* Main Dashboard Panel Body */}
           <main className="flex-grow flex flex-col h-full bg-brand-dark overflow-hidden relative">
             
             {/* Topbar navigation indicators */}
-            <header className="p-4 sm:p-6 border-b border-white/10 bg-brand-card flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <button 
-                  onClick={onClose}
-                  className="bg-white/5 hover:bg-white/10 p-2 rounded-xl text-gray-400 hover:text-white md:hidden cursor-pointer"
-                >
-                  <X size={18} />
-                </button>
-                <h1 className="text-xl sm:text-2xl font-display font-black text-white uppercase tracking-wider">
-                  ADMINISTRACIÓN
-                </h1>
-              </div>
+            {activeTab !== 'pos' && (
+              <header className="p-4 sm:p-6 border-b border-white/10 bg-brand-card flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <button 
+                    onClick={onClose}
+                    className="bg-white/5 hover:bg-white/10 p-2 rounded-xl text-gray-400 hover:text-white md:hidden cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                  <h1 className="text-xl sm:text-2xl font-display font-black text-white uppercase tracking-wider">
+                    ADMINISTRACIÓN
+                  </h1>
+                </div>
 
-              <div className="flex items-center gap-3">
-                <button 
-                  onClick={onClose} 
-                  className="btn-premium px-4 py-2.5 rounded-xl text-white font-bold text-xs sm:text-sm shadow-md cursor-pointer"
-                >
-                  Ver Sitio Cliente
-                </button>
-                <button 
-                  onClick={handleLogout} 
-                  className="bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white p-2.5 rounded-xl transition cursor-pointer md:hidden"
-                  title="Cerrar Sesión"
-                >
-                  <LogOut size={16} />
-                </button>
-              </div>
-            </header>
+                <div className="flex items-center gap-3">
+                  <button 
+                    onClick={onClose} 
+                    className="btn-premium px-4 py-2.5 rounded-xl text-white font-bold text-xs sm:text-sm shadow-md cursor-pointer"
+                  >
+                    Ver Sitio Cliente
+                  </button>
+                  <button 
+                    onClick={handleLogout} 
+                    className="bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white p-2.5 rounded-xl transition cursor-pointer md:hidden"
+                    title="Cerrar Sesión"
+                  >
+                    <LogOut size={16} />
+                  </button>
+                </div>
+              </header>
+            )}
 
             {/* Selector de pestañas para móviles */}
-            <div className="p-4 bg-brand-card border-b border-white/5 md:hidden">
-              <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
-                Seleccionar Sección:
-              </label>
-              <select
-                value={activeTab}
-                onChange={(e) => setActiveTab(e.target.value as AdminTab)}
-                className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary font-bold uppercase tracking-wide cursor-pointer"
-              >
-                <option value="products">🍔 Productos</option>
-                <option value="categories">📁 Categorías</option>
-                <option value="banners">🖼️ Banners</option>
-                <option value="colors">🎨 Colores & Logos</option>
-                <option value="business">📍 Datos del Negocio</option>
-              </select>
-            </div>
+            {activeTab !== 'pos' && (
+              <div className="p-4 bg-brand-card border-b border-white/5 md:hidden">
+                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                  Seleccionar Sección:
+                </label>
+                <select
+                  value={activeTab}
+                  onChange={(e) => setActiveTab(e.target.value as AdminTab)}
+                  className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary font-bold uppercase tracking-wide cursor-pointer"
+                >
+                  <option value="pos">💵 Punto de Venta (POS)</option>
+                  <option value="orders">🛒 Pedidos Online</option>
+                  <option value="products">🍔 Productos</option>
+                  <option value="categories">📁 Categorías</option>
+                  <option value="banners">🖼️ Banners</option>
+                  <option value="colors">🎨 Colores & Logos</option>
+                  <option value="business">📍 Datos del Negocio</option>
+                </select>
+              </div>
+            )}
 
             {/* Content Display Panel (Tabs content) */}
-            <div className="flex-grow overflow-y-auto p-4 sm:p-8 no-scrollbar bg-brand-dark relative">
+            <div className={`flex-grow overflow-y-auto no-scrollbar bg-brand-dark relative ${activeTab === 'pos' ? 'p-0 sm:p-0' : 'p-4 sm:p-8'}`}>
               
+              {/* TAB POS: PUNTO DE VENTA */}
+              {activeTab === 'pos' && (
+                <POSModule 
+                  categories={categories}
+                  products={products}
+                  saveProduct={saveProduct}
+                  deleteProduct={deleteProduct}
+                  onBackToAdmin={() => setActiveTab('products')}
+                  settings={settings}
+                />
+              )}
+
               {/* TAB 1: ORDERS (PEDIDOS) */}
               {activeTab === 'orders' && (
                 <div className="space-y-6">

@@ -89,6 +89,51 @@
         "paymentMethod": { "type": "string" },
         "cashChangeFor": { "type": "number" }
       }
+    },
+    "POSOrder": {
+      "title": "POSOrder",
+      "description": "Order registered at POS",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "items": { "type": "array" },
+        "paymentMethod": { "type": "string" },
+        "totalPrice": { "type": "number" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "status": { "type": "string" },
+        "orderType": { "type": "string" },
+        "tableName": { "type": "string" }
+      }
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "Daily cash drawer open/close session",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "openingAmount": { "type": "number" },
+        "closingAmountExpected": { "type": "number" },
+        "closingAmountReal": { "type": "number" },
+        "inflows": { "type": "array" },
+        "outflows": { "type": "array" },
+        "status": { "type": "string" },
+        "openedAt": { "type": "string" },
+        "closedAt": { "type": "string" }
+      }
+    },
+    "OpenTab": {
+      "title": "OpenTab",
+      "description": "Active open table or delivery tab",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tableName": { "type": "string" },
+        "cart": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
     }
   },
   "firestore": {
@@ -115,6 +160,18 @@
     "orders/{orderId}": {
       "schema": "Order",
       "description": "Customer orders"
+    },
+    "pos_orders/{orderId}": {
+      "schema": "POSOrder",
+      "description": "Point Of Sale Orders"
+    },
+    "pos_sessions/{sessionId}": {
+      "schema": "CashSession",
+      "description": "POS cash register sessions"
+    },
+    "pos_opentabs/{tabId}": {
+      "schema": "OpenTab",
+      "description": "Active open tables at the POS"
     }
   }
 }

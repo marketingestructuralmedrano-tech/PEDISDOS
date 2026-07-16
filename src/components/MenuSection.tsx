@@ -110,23 +110,26 @@ export default function MenuSection({
       </div>
 
       {/* Products Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6 md:gap-8">
-        {filteredProducts.map((product, index) => {
-          const displayPrice = product.price > 0 ? product.price : (product.variants?.[0]?.price || 0);
-          const priceText = product.variants && product.variants.length > 0 ? `Desde $${displayPrice}` : `$${displayPrice}`;
-          
-          // Find Category Info
-          const catInfo = categories.find(c => c.id === product.categoryId);
+      <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6 md:gap-8">
+        <AnimatePresence mode="popLayout">
+          {filteredProducts.map((product, index) => {
+            const displayPrice = product.price > 0 ? product.price : (product.variants?.[0]?.price || 0);
+            const priceText = product.variants && product.variants.length > 0 ? `Desde $${displayPrice}` : `$${displayPrice}`;
+            
+            // Find Category Info
+            const catInfo = categories.find(c => c.id === product.categoryId);
 
-          return (
-            <motion.div
-              key={product.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, delay: Math.min(index * 0.05, 0.4) }}
-              onClick={() => openModal(product)}
-              className="glass-card rounded-2xl sm:rounded-[2rem] overflow-hidden flex flex-col group cursor-pointer w-full h-full relative"
-            >
+            return (
+              <motion.div
+                key={product.id}
+                layout
+                initial={{ opacity: 0, scale: 0.9, y: 15 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.9, y: 15 }}
+                transition={{ duration: 0.35 }}
+                onClick={() => openModal(product)}
+                className="glass-card rounded-2xl sm:rounded-[2rem] overflow-hidden flex flex-col group cursor-pointer w-full h-full relative"
+              >
               {/* Image Section */}
               <div className="h-48 sm:h-56 overflow-hidden relative flex-shrink-0 bg-white/5">
                 <div className="absolute inset-0 bg-brand-dark/20 group-hover:bg-transparent transition duration-500 z-10" />
@@ -195,7 +198,8 @@ export default function MenuSection({
             </motion.div>
           );
         })}
-      </div>
+        </AnimatePresence>
+      </motion.div>
 
       {/* ========================================== */}
       {/* PRODUCT DETAIL MODAL (MODAL PRODUCTO) */}
