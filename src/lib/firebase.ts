@@ -76,7 +76,10 @@ const DEFAULT_SETTINGS: SiteSettings = {
     ogTitle: 'El Rey de los Snacks | Premium Experience',
     ogDescription: 'Pide los mejores snacks a domicilio en Neza. Sabor Supremo, Calidad que se saborea.',
     ogImage: 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'
-  }
+  },
+  tables: ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'],
+  employeeUsername: 'empleado',
+  employeePassword: 'empleado123'
 };
 
 const DEFAULT_CATEGORIES: Category[] = [

@@ -67,6 +67,9 @@ export interface SiteSettings {
   audio: AudioConfig;
   animations: AnimationsConfig;
   seo: SeoConfig;
+  tables?: string[];
+  employeeUsername?: string;
+  employeePassword?: string;
 }
 
 export interface Category {

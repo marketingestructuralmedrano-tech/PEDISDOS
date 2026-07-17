@@ -4,7 +4,7 @@ import {
   Send, Layers, Settings, AlertCircle, CheckCircle2, Calculator, TrendingDown, 
   RefreshCw, FileText, BarChart3, Edit, PlusCircle, User, Info, Archive,
   ArrowLeft, ShoppingBag, Printer, ChevronLeft, ChevronRight, X, Clock, HelpCircle,
-  Lock, Utensils
+  Lock, Utensils, LogOut, Truck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Category, Product, SiteSettings } from '../types';
@@ -15,7 +15,9 @@ import {
   savePOSSession, 
   subscribeToOpenTabs, 
   saveOpenTab, 
-  deleteOpenTab 
+  deleteOpenTab,
+  updateSettings,
+  clearAllPOSOrders
 } from '../lib/db-service';
 
 interface POSModuleProps {
@@ -25,10 +27,12 @@ interface POSModuleProps {
   deleteProduct: (id: string) => Promise<void>;
   onBackToAdmin?: () => void;
   settings?: SiteSettings;
+  userRole?: 'admin' | 'employee';
+  onLogout?: () => void;
 }
 
 // Interfaces specific to POS
-export type OrderType = 'comer_aqui' | 'llevar';
+export type OrderType = 'comer_aqui' | 'llevar' | 'domicilio';
 
 export interface OpenTab {
   id: string;
@@ -65,6 +69,8 @@ interface POSOrder {
   status: 'completado' | 'cancelado';
   orderType: OrderType;
   tableName?: string;
+  operatorName?: string;
+  operatorRole?: 'admin' | 'employee';
 }
 
 interface CashMovement {
@@ -86,9 +92,61 @@ interface CashSession {
   status: 'abierta' | 'cerrada';
   openedAt: string;
   closedAt?: string;
+  openedBy?: string;
+  closedBy?: string;
 }
 
-export default function POSModule({ categories, products, saveProduct, deleteProduct, onBackToAdmin, settings }: POSModuleProps) {
+function compressImage(file: File, maxWidth = 800, maxHeight = 800, quality = 0.75): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > maxWidth) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width = Math.round((width * maxHeight) / height);
+            height = maxHeight;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(event.target?.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve(dataUrl);
+      };
+      img.onerror = (err) => reject(err);
+    };
+    reader.onerror = (err) => reject(err);
+  });
+}
+
+export default function POSModule({ 
+  categories, 
+  products, 
+  saveProduct, 
+  deleteProduct, 
+  onBackToAdmin, 
+  settings,
+  userRole = 'admin',
+  onLogout
+}: POSModuleProps) {
   // --- STATE ---
   const [activePOSTab, setActivePOSTab] = useState<'ventas' | 'historial' | 'caja' | 'reportes' | 'productos'>('ventas');
   
@@ -131,7 +189,9 @@ export default function POSModule({ categories, products, saveProduct, deletePro
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [isOrderTypeModalOpen, setIsOrderTypeModalOpen] = useState(false);
+  const [showSaveToTableModal, setShowSaveToTableModal] = useState(false);
   const [customTableInput, setCustomTableInput] = useState<string>('');
+  const [showMobileCartDrawer, setShowMobileCartDrawer] = useState(false);
 
   // Orders History State
   const [posOrders, setPosOrders] = useState<POSOrder[]>([]);
@@ -143,7 +203,9 @@ export default function POSModule({ categories, products, saveProduct, deletePro
   const [productFilterSearch, setProductFilterSearch] = useState('');
 
   // Report state filters
-  const [reportPeriod, setReportPeriod] = useState<'diario' | 'semanal' | 'mensual'>('diario');
+  const [reportPeriod, setReportPeriod] = useState<'diario' | 'semanal' | 'mensual' | 'personalizado'>('diario');
+  const [reportStartDate, setReportStartDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [reportEndDate, setReportEndDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
   // Sessions History State (used to find active session)
   const [allSessions, setAllSessions] = useState<CashSession[]>([]);
@@ -304,7 +366,8 @@ export default function POSModule({ categories, products, saveProduct, deletePro
       inflows: [],
       outflows: [],
       status: 'abierta',
-      openedAt: `${getLocalDateString()} ${getLocalTimeString()}`
+      openedAt: `${getLocalDateString()} ${getLocalTimeString()}`,
+      openedBy: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'
     };
 
     syncSessionToStorage(newSession);
@@ -359,9 +422,11 @@ export default function POSModule({ categories, products, saveProduct, deletePro
 
     const updatedSession: CashSession = {
       ...currentSession,
+      closingAmountExpected: getExpectedCash(),
       closingAmountReal: realCash,
       status: 'cerrada',
-      closedAt: `${getLocalDateString()} ${getLocalTimeString()}`
+      closedAt: `${getLocalDateString()} ${getLocalTimeString()}`,
+      closedBy: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'
     };
 
     syncSessionToStorage(updatedSession);
@@ -496,11 +561,35 @@ export default function POSModule({ categories, products, saveProduct, deletePro
   };
 
   const handleStartNewSale = () => {
-    setOrderType(null);
+    setOrderType('llevar'); // default is para llevar
     setSelectedTable('');
     setCustomTableInput('');
     setActiveTabId(null);
-    setIsOrderTypeModalOpen(true);
+    setIsCreatingOrder(true); // directly start the order!
+    setIsOrderTypeModalOpen(false);
+  };
+
+  const handleChooseTableAndSave = (tableName: string) => {
+    const nowStr = `${getLocalDateString()} ${getLocalTimeString()}`;
+    const newTab: OpenTab = {
+      id: 'tab-' + Date.now(),
+      tableName: tableName,
+      cart: cart,
+      createdAt: nowStr,
+      updatedAt: nowStr
+    };
+    const updatedTabs = [newTab, ...openTabs];
+    saveOpenTabsToLocalStorage(updatedTabs);
+    alert(`Pedido guardado en "${tableName}" (Mesa abierta) con éxito.`);
+    
+    // Reset flow
+    setCart([]);
+    setOrderType(null);
+    setSelectedTable('');
+    setActiveTabId(null);
+    setCustomTableInput('');
+    setIsCreatingOrder(false);
+    setShowSaveToTableModal(false);
   };
 
   const resetPOSSaleFlow = () => {
@@ -602,6 +691,437 @@ export default function POSModule({ categories, products, saveProduct, deletePro
     return received >= cartTotal;
   };
 
+  const handlePrintTicket = () => {
+    try {
+      let printIframe = document.getElementById('receipt-print-iframe') as HTMLIFrameElement;
+      if (!printIframe) {
+        printIframe = document.createElement('iframe');
+        printIframe.id = 'receipt-print-iframe';
+        printIframe.style.position = 'fixed';
+        printIframe.style.right = '0';
+        printIframe.style.bottom = '0';
+        printIframe.style.width = '0';
+        printIframe.style.height = '0';
+        printIframe.style.border = '0';
+        document.body.appendChild(printIframe);
+      }
+
+      const iframeWindow = printIframe.contentWindow;
+      const iframeDocument = printIframe.contentDocument || printIframe.contentWindow?.document;
+
+      if (!iframeWindow || !iframeDocument) {
+        window.focus();
+        window.print();
+        return;
+      }
+
+      const ticketElement = document.querySelector('.thermal-ticket');
+      if (!ticketElement) {
+        window.focus();
+        window.print();
+        return;
+      }
+
+      const ticketHtml = ticketElement.innerHTML;
+      
+      const styles = `
+        <html>
+          <head>
+            <title>Imprimir Ticket</title>
+            <style>
+              @page {
+                margin: 0;
+                size: auto;
+              }
+              body {
+                background: white !important;
+                color: black !important;
+                margin: 0 !important;
+                padding: 12px !important;
+                font-family: 'Courier New', Courier, monospace !important;
+                font-size: 11px !important;
+                line-height: 1.25 !important;
+                width: ${ticketWidth === '58mm' ? '220px' : ticketWidth === '80mm' ? '300px' : '100%'} !important;
+                max-width: 100% !important;
+              }
+              .text-center { text-align: center !important; }
+              .text-left { text-align: left !important; }
+              .text-right { text-align: right !important; }
+              .font-black { font-weight: 900 !important; }
+              .font-bold { font-weight: bold !important; }
+              .font-mono { font-family: 'Courier New', Courier, monospace !important; }
+              .uppercase { text-transform: uppercase !important; }
+              .tracking-wider { letter-spacing: 0.05em !important; }
+              .leading-tight { line-height: 1.15 !important; }
+              .border-b { border-bottom: 1px solid rgba(0,0,0,0.15) !important; }
+              .border-t { border-top: 1px solid rgba(0,0,0,0.15) !important; }
+              .border-dashed { border-style: dashed !important; }
+              .pb-3 { padding-bottom: 12px !important; }
+              .pt-3 { padding-top: 12px !important; }
+              .pt-1 { padding-top: 4px !important; }
+              .py-1 { padding-top: 4px !important; padding-bottom: 4px !important; }
+              .pb-2 { padding-bottom: 8px !important; }
+              .pl-3 { padding-left: 12px !important; }
+              .space-y-1 > * + * { margin-top: 4px !important; }
+              .space-y-3 > * + * { margin-top: 12px !important; }
+              .space-y-0.5 > * + * { margin-top: 2px !important; }
+              .space-y-1.5 > * + * { margin-top: 6px !important; }
+              .flex { display: flex !important; }
+              .justify-center { justify-content: center !important; }
+              .justify-between { justify-content: space-between !important; }
+              .items-start { align-items: flex-start !important; }
+              .items-center { align-items: center !important; }
+              .mb-1 { margin-bottom: 4px !important; }
+              .mt-1 { margin-top: 4px !important; }
+              .h-12 { height: 48px !important; }
+              .object-contain { object-fit: contain !important; }
+              .filter { filter: grayscale(1) contrast(2) !important; }
+              .whitespace-nowrap { white-space: nowrap !important; }
+              .text-xs { font-size: 12px !important; }
+              .text-[9px] { font-size: 9px !important; }
+              .text-[10px] { font-size: 10px !important; }
+              .text-[11px] { font-size: 11px !important; }
+              .text-[9.5px] { font-size: 9.5px !important; }
+              .text-[8.5px] { font-size: 8.5px !important; }
+              .text-[8px] { font-size: 8px !important; }
+              .text-black { color: black !important; }
+              .text-gray-500 { color: #555555 !important; }
+              .text-gray-600 { color: #444444 !important; }
+              .text-gray-400 { color: #666666 !important; }
+              .border { border: 1px solid rgba(0,0,0,0.15) !important; }
+              .rounded { border-radius: 4px !important; }
+            </style>
+          </head>
+          <body>
+            <div>${ticketHtml}</div>
+            <script>
+              window.focus();
+              setTimeout(function() {
+                window.print();
+              }, 250);
+            </script>
+          </body>
+        </html>
+      `;
+
+      iframeDocument.open();
+      iframeDocument.write(styles);
+      iframeDocument.close();
+    } catch (e) {
+      console.error("Failed to print via iframe, falling back to window.print():", e);
+      window.focus();
+      window.print();
+    }
+  };
+
+  const handlePrintFullReport = () => {
+    try {
+      const data = getReportsData();
+      let printIframe = document.getElementById('report-print-iframe') as HTMLIFrameElement;
+      if (!printIframe) {
+        printIframe = document.createElement('iframe');
+        printIframe.id = 'report-print-iframe';
+        printIframe.style.position = 'fixed';
+        printIframe.style.right = '0';
+        printIframe.style.bottom = '0';
+        printIframe.style.width = '0';
+        printIframe.style.height = '0';
+        printIframe.style.border = '0';
+        document.body.appendChild(printIframe);
+      }
+
+      const iframeWindow = printIframe.contentWindow;
+      const iframeDocument = printIframe.contentDocument || printIframe.contentWindow?.document;
+
+      if (!iframeWindow || !iframeDocument) {
+        alert("No se pudo iniciar el módulo de impresión. Intenta de nuevo.");
+        return;
+      }
+
+      let periodLabel = '';
+      if (reportPeriod === 'diario') periodLabel = 'HOY (' + getLocalDateString() + ')';
+      else if (reportPeriod === 'semanal') periodLabel = 'ÚLTIMOS 7 DÍAS';
+      else if (reportPeriod === 'mensual') periodLabel = 'ÚLTIMOS 30 DÍAS';
+      else periodLabel = `RANGO PERSONALIZADO: ${reportStartDate} al ${reportEndDate}`;
+
+      const totalValue = data.totalSales || 1;
+      const cashPct = ((data.cash / totalValue) * 100).toFixed(0);
+      const transferPct = ((data.transfer / totalValue) * 100).toFixed(0);
+      const cardPct = ((data.card / totalValue) * 100).toFixed(0);
+
+      const itemsHtml = data.topProducts.map((p, idx) => `
+        <tr>
+          <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center;">#${idx + 1}</td>
+          <td style="padding: 8px; border-bottom: 1px solid #ddd; font-weight: bold;">${p.name}</td>
+          <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: center;">${p.qty}</td>
+          <td style="padding: 8px; border-bottom: 1px solid #ddd; text-align: right; font-family: monospace;">${formatMoney(p.sales)}</td>
+        </tr>
+      `).join('');
+
+      const ordersHtml = data.rawOrders.map((o) => {
+        const orderItemsStr = o.items.map(it => `${it.qty}x ${it.name}${it.selectedVariant ? ` (${it.selectedVariant.name})` : ''}`).join(', ');
+        return `
+          <tr>
+            <td style="padding: 8px; border-bottom: 1px solid #eee; font-family: monospace; font-size: 10px;">#${o.id.slice(-8).toUpperCase()}</td>
+            <td style="padding: 8px; border-bottom: 1px solid #eee; text-align: center;">${o.date} ${o.time}</td>
+            <td style="padding: 8px; border-bottom: 1px solid #eee; font-size: 11px;">${orderItemsStr}</td>
+            <td style="padding: 8px; border-bottom: 1px solid #eee; text-align: center; text-transform: uppercase; font-size: 10px;">${o.paymentMethod}</td>
+            <td style="padding: 8px; border-bottom: 1px solid #eee; text-align: right; font-family: monospace; font-weight: bold;">${formatMoney(o.totalPrice)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const content = `
+        <html>
+          <head>
+            <title>Reporte de Ventas - El Rey de los Snacks</title>
+            <style>
+              @page {
+                size: letter;
+                margin: 1.5cm;
+              }
+              body {
+                font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+                color: #333;
+                line-height: 1.4;
+                margin: 0;
+                padding: 0;
+                font-size: 12px;
+              }
+              .header {
+                text-align: center;
+                border-bottom: 3px double #333;
+                padding-bottom: 15px;
+                margin-bottom: 20px;
+              }
+              .header h1 {
+                margin: 0 0 5px 0;
+                font-size: 24px;
+                letter-spacing: 1px;
+                text-transform: uppercase;
+              }
+              .header h2 {
+                margin: 0;
+                font-size: 14px;
+                color: #666;
+                font-weight: normal;
+                text-transform: uppercase;
+              }
+              .meta-info {
+                display: flex;
+                justify-content: space-between;
+                margin-bottom: 20px;
+                background: #f9f9f9;
+                padding: 10px;
+                border: 1px solid #eee;
+                border-radius: 6px;
+              }
+              .meta-item {
+                font-size: 11px;
+              }
+              .section-title {
+                font-size: 14px;
+                font-weight: bold;
+                text-transform: uppercase;
+                border-bottom: 2px solid #333;
+                padding-bottom: 4px;
+                margin: 25px 0 12px 0;
+                letter-spacing: 0.5px;
+              }
+              .kpis {
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                gap: 15px;
+                margin-bottom: 25px;
+              }
+              .kpi-card {
+                border: 1px solid #ddd;
+                border-radius: 6px;
+                padding: 12px;
+                background: #fff;
+              }
+              .kpi-card .title {
+                font-size: 9px;
+                text-transform: uppercase;
+                color: #777;
+                font-weight: bold;
+              }
+              .kpi-card .value {
+                font-size: 18px;
+                font-weight: bold;
+                margin-top: 5px;
+                font-family: monospace;
+              }
+              .kpi-card .sub {
+                font-size: 10px;
+                color: #999;
+                margin-top: 3px;
+              }
+              table {
+                width: 100%;
+                border-collapse: collapse;
+                margin-bottom: 20px;
+              }
+              th {
+                background: #f0f0f0;
+                padding: 8px;
+                font-weight: bold;
+                text-transform: uppercase;
+                font-size: 11px;
+                border-bottom: 2px solid #ddd;
+              }
+              .footer {
+                text-align: center;
+                margin-top: 50px;
+                font-size: 10px;
+                color: #888;
+                border-top: 1px solid #eee;
+                padding-top: 15px;
+              }
+              .payment-bar-container {
+                display: flex;
+                height: 12px;
+                background-color: #eee;
+                border-radius: 6px;
+                overflow: hidden;
+                margin: 8px 0;
+              }
+              .payment-bar-cash { background-color: #10b981; height: 100%; }
+              .payment-bar-transfer { background-color: #3b82f6; height: 100%; }
+              .payment-bar-card { background-color: #a855f7; height: 100%; }
+              .legend {
+                display: flex;
+                justify-content: center;
+                gap: 20px;
+                font-size: 11px;
+                margin-top: 10px;
+              }
+              .legend-item {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+              }
+              .legend-color {
+                width: 10px;
+                height: 10px;
+                border-radius: 50%;
+              }
+            </style>
+          </head>
+          <body>
+            <div class="header">
+              <h1>El Rey de los Snacks</h1>
+              <h2>Reporte de Ventas y Analítica Comercial</h2>
+            </div>
+
+            <div class="meta-info">
+              <div class="meta-item">
+                <strong>Periodo:</strong> ${periodLabel}
+              </div>
+              <div class="meta-item">
+                <strong>Fecha Generación:</strong> ${new Date().toLocaleString('es-MX')}
+              </div>
+            </div>
+
+            <div class="kpis">
+              <div class="kpi-card">
+                <div class="title">Ventas Netas</div>
+                <div class="value" style="color: #333;">${formatMoney(data.totalSales)}</div>
+                <div class="sub">${data.count} Transacciones</div>
+              </div>
+              <div class="kpi-card">
+                <div class="title">Efectivo</div>
+                <div class="value" style="color: #10b981;">${formatMoney(data.cash)}</div>
+                <div class="sub">${cashPct}% del total</div>
+              </div>
+              <div class="kpi-card">
+                <div class="title">Transferencia</div>
+                <div class="value" style="color: #3b82f6;">${formatMoney(data.transfer)}</div>
+                <div class="sub">${transferPct}% del total</div>
+              </div>
+              <div class="kpi-card">
+                <div class="title">Tarjeta</div>
+                <div class="value" style="color: #a855f7;">${formatMoney(data.card)}</div>
+                <div class="sub">${cardPct}% del total</div>
+              </div>
+            </div>
+
+            <div class="section-title">Distribución de Métodos de Pago</div>
+            <div class="payment-bar-container">
+              <div class="payment-bar-cash" style="width: ${cashPct}%" title="Efectivo: ${cashPct}%"></div>
+              <div class="payment-bar-transfer" style="width: ${transferPct}%" title="Transferencia: ${transferPct}%"></div>
+              <div class="payment-bar-card" style="width: ${cardPct}%" title="Tarjeta: ${cardPct}%"></div>
+            </div>
+            <div class="legend">
+              <div class="legend-item">
+                <span class="legend-color" style="background-color: #10b981;"></span>
+                <span>Efectivo: <strong>${formatMoney(data.cash)}</strong> (${cashPct}%)</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-color" style="background-color: #3b82f6;"></span>
+                <span>Transferencia: <strong>${formatMoney(data.transfer)}</strong> (${transferPct}%)</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-color" style="background-color: #a855f7;"></span>
+                <span>Tarjeta: <strong>${formatMoney(data.card)}</strong> (${cardPct}%)</span>
+              </div>
+            </div>
+
+            <div class="section-title">Top 5 Productos Más Vendidos</div>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 80px;">Rango</th>
+                  <th>Nombre de Producto</th>
+                  <th style="width: 120px;">Cantidad Vendida</th>
+                  <th style="width: 150px; text-align: right;">Ventas Netas</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${itemsHtml || '<tr><td colspan="4" style="text-align: center; padding: 15px; color: #888;">No se registraron ventas en este periodo.</td></tr>'}
+              </tbody>
+            </table>
+
+            <div class="section-title">Historial Detallado de Transacciones</div>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 100px;">Folio Venta</th>
+                  <th style="width: 140px;">Fecha y Hora</th>
+                  <th>Detalle de Productos</th>
+                  <th style="width: 100px;">Método Pago</th>
+                  <th style="width: 120px; text-align: right;">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${ordersHtml || '<tr><td colspan="5" style="text-align: center; padding: 15px; color: #888;">No se registraron transacciones en este periodo.</td></tr>'}
+              </tbody>
+            </table>
+
+            <div class="footer">
+              <p>Reporte Oficial de Ventas - El Rey de los Snacks</p>
+              <p>© ${new Date().getFullYear()} - Sistema Punto de Venta Inteligente</p>
+            </div>
+
+            <script>
+              window.focus();
+              setTimeout(function() {
+                window.print();
+              }, 400);
+            </script>
+          </body>
+        </html>
+      `;
+
+      iframeDocument.open();
+      iframeDocument.write(content);
+      iframeDocument.close();
+    } catch (e) {
+      console.error("Failed to generate report PDF:", e);
+      alert("Hubo un error al generar el reporte imprimible.");
+    }
+  };
+
   const handleRegisterSale = () => {
     if (cart.length === 0) {
       alert('El carrito está vacío.');
@@ -638,7 +1158,9 @@ export default function POSModule({ categories, products, saveProduct, deletePro
       time: getLocalTimeString(),
       status: 'completado',
       orderType: orderType || 'llevar',
-      tableName: selectedTable || undefined
+      tableName: selectedTable || undefined,
+      operatorName: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master',
+      operatorRole: userRole
     };
 
     const updatedOrders = [newOrder, ...posOrders];
@@ -671,6 +1193,11 @@ export default function POSModule({ categories, products, saveProduct, deletePro
   };
 
   const handleCancelOrder = (orderId: string) => {
+    if (userRole !== 'admin') {
+      alert('⚠️ No tienes autorización. Solo los administradores pueden cancelar ventas del día.');
+      return;
+    }
+
     if (!confirm('¿Estás seguro de cancelar esta venta del día? El monto será descontado de los totales.')) {
       return;
     }
@@ -695,6 +1222,23 @@ export default function POSModule({ categories, products, saveProduct, deletePro
     alert('Venta cancelada correctamente.');
     if (selectedOrderForDetail?.id === orderId) {
       setSelectedOrderForDetail(null);
+    }
+  };
+
+  const handleClearAllPOSOrders = async () => {
+    if (userRole !== 'admin') {
+      alert('⚠️ No tienes autorización. Solo los administradores pueden borrar el historial de ventas.');
+      return;
+    }
+    if (!confirm('⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODAS las ventas registradas en el TPV? Esta acción no se puede deshacer.')) {
+      return;
+    }
+    try {
+      await clearAllPOSOrders();
+      setSelectedOrderForDetail(null);
+      alert('Se han borrado todas las ventas del TPV de manera permanente.');
+    } catch (err: any) {
+      alert('Error al borrar las ventas: ' + err.message);
     }
   };
 
@@ -734,10 +1278,17 @@ export default function POSModule({ categories, products, saveProduct, deletePro
       const sevenDaysAgo = new Date();
       sevenDaysAgo.setDate(now.getDate() - 7);
       filtered = activeOrders.filter(o => new Date(o.date).getTime() >= sevenDaysAgo.getTime());
-    } else {
+    } else if (reportPeriod === 'mensual') {
       const thirtyDaysAgo = new Date();
       thirtyDaysAgo.setDate(now.getDate() - 30);
       filtered = activeOrders.filter(o => new Date(o.date).getTime() >= thirtyDaysAgo.getTime());
+    } else if (reportPeriod === 'personalizado') {
+      const start = new Date(reportStartDate + 'T00:00:00');
+      const end = new Date(reportEndDate + 'T23:59:59');
+      filtered = activeOrders.filter(o => {
+        const oDate = new Date(o.date + 'T12:00:00'); // midday to avoid offset shifting issues
+        return oDate >= start && oDate <= end;
+      });
     }
 
     const cash = filtered.filter(o => o.paymentMethod === 'efectivo').reduce((sum, o) => sum + o.totalPrice, 0);
@@ -763,19 +1314,50 @@ export default function POSModule({ categories, products, saveProduct, deletePro
     const dailyDataMap: Record<string, number> = {};
     const labelList: string[] = [];
     
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(now.getDate() - i);
-      const dayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      dailyDataMap[dayStr] = 0;
-      labelList.push(dayStr);
-    }
-
-    filtered.forEach(o => {
-      if (dailyDataMap[o.date] !== undefined) {
-        dailyDataMap[o.date] += o.totalPrice;
+    if (reportPeriod === 'diario' || reportPeriod === 'semanal') {
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(now.getDate() - i);
+        const dayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        dailyDataMap[dayStr] = 0;
+        labelList.push(dayStr);
       }
-    });
+      activeOrders.forEach(o => {
+        if (dailyDataMap[o.date] !== undefined) {
+          dailyDataMap[o.date] += o.totalPrice;
+        }
+      });
+    } else if (reportPeriod === 'mensual') {
+      for (let i = 14; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(now.getDate() - i);
+        const dayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        dailyDataMap[dayStr] = 0;
+        labelList.push(dayStr);
+      }
+      activeOrders.forEach(o => {
+        if (dailyDataMap[o.date] !== undefined) {
+          dailyDataMap[o.date] += o.totalPrice;
+        }
+      });
+    } else if (reportPeriod === 'personalizado') {
+      const start = new Date(reportStartDate + 'T00:00:00');
+      const end = new Date(reportEndDate + 'T23:59:59');
+      let current = new Date(start);
+      let countDays = 0;
+      while (current <= end && countDays < 31) {
+        const dayStr = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
+        dailyDataMap[dayStr] = 0;
+        labelList.push(dayStr);
+        current.setDate(current.getDate() + 1);
+        countDays++;
+      }
+      filtered.forEach(o => {
+        if (dailyDataMap[o.date] !== undefined) {
+          dailyDataMap[o.date] += o.totalPrice;
+        }
+      });
+    }
 
     const chartData = labelList.map(dateStr => {
       const d = new Date(dateStr + 'T00:00:00');
@@ -783,7 +1365,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
       return { label, value: dailyDataMap[dateStr] || 0 };
     });
 
-    return { cash, transfer, card, totalSales, topProducts, chartData, count: filtered.length };
+    return { cash, transfer, card, totalSales, topProducts, chartData, count: filtered.length, rawOrders: filtered };
   };
 
   const reports = getReportsData();
@@ -860,33 +1442,61 @@ export default function POSModule({ categories, products, saveProduct, deletePro
     <div className="flex flex-col h-screen overflow-hidden text-white bg-brand-dark font-sans select-none">
       
       {/* 👑 PREMIUM DEDICATED POS TERMINAL NAVIGATION BAR */}
-      <header className="flex-shrink-0 bg-brand-card/95 border-b border-white/10 px-6 py-4 flex items-center justify-between shadow-lg relative z-20">
-        <div className="flex items-center gap-4">
-          {onBackToAdmin && (
+      <header className="flex-shrink-0 bg-brand-card/95 border-b border-white/10 px-4 sm:px-6 py-3.5 flex items-center justify-between shadow-lg relative z-20">
+        <div className="flex items-center gap-2.5 sm:gap-4">
+          {userRole === 'employee' ? (
             <button
               onClick={() => {
                 if (isCreatingOrder) {
-                  if (confirm('¿Estás seguro de salir? Se perderá el pedido actual.')) {
+                  if (confirm('¿Estás seguro de cerrar sesión? Se perderá el pedido actual.')) {
                     setCart([]);
                     setIsCreatingOrder(false);
                   } else {
                     return;
                   }
                 }
-                onBackToAdmin();
+                if (onLogout) onLogout();
               }}
-              className="bg-white/5 hover:bg-brand-primary hover:text-brand-dark p-2.5 rounded-xl text-gray-300 transition-all flex items-center gap-2 cursor-pointer border border-white/5 font-bold text-xs"
+              className="bg-red-500/10 hover:bg-red-500 hover:text-white p-2 sm:p-2.5 rounded-xl text-red-400 transition-all flex items-center gap-1 sm:gap-2 cursor-pointer border border-red-500/20 font-bold text-[10px] sm:text-xs"
             >
-              <ChevronLeft size={16} /> Salir al Panel
+              <LogOut size={14} /> 
+              <span className="hidden sm:inline">Cerrar Sesión</span>
+              <span className="sm:hidden">Salir</span>
             </button>
+          ) : (
+            onBackToAdmin && (
+              <button
+                onClick={() => {
+                  if (isCreatingOrder) {
+                    if (confirm('¿Estás seguro de salir? Se perderá el pedido actual.')) {
+                      setCart([]);
+                      setIsCreatingOrder(false);
+                    } else {
+                      return;
+                    }
+                  }
+                  onBackToAdmin();
+                }}
+                className="bg-white/5 hover:bg-brand-primary hover:text-brand-dark p-2 sm:p-2.5 rounded-xl text-gray-300 transition-all flex items-center gap-1 sm:gap-2 cursor-pointer border border-white/5 font-bold text-[10px] sm:text-xs"
+              >
+                <ChevronLeft size={14} /> 
+                <span className="hidden sm:inline">Salir al Panel</span>
+                <span className="sm:hidden">Salir</span>
+              </button>
+            )
           )}
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl">👑</span>
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            <span className="text-lg sm:text-xl hidden xs:inline">👑</span>
             <div>
-              <h1 className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                EL REY DE LOS SNACKS <span className="text-[10px] bg-brand-primary/10 text-brand-primary border border-brand-primary/20 px-2 py-0.5 rounded font-black tracking-widest font-mono">TPV TERMINAL</span>
+              <h1 className="text-[11px] sm:text-sm font-black uppercase tracking-wider text-white flex items-center gap-1 sm:gap-1.5">
+                <span className="hidden sm:inline">EL REY DE LOS SNACKS</span> 
+                <span className="sm:hidden">EL REY</span> 
+                <span className="text-[8px] sm:text-[10px] bg-brand-primary/10 text-brand-primary border border-brand-primary/20 px-1.5 sm:px-2 py-0.5 rounded font-black tracking-widest font-mono">TPV</span>
               </h1>
-              <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-0.5 font-mono">Operador: Administrador Master</p>
+              <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-0.5 font-mono">
+                <span className="xs:hidden">👤 {userRole === 'employee' ? (settings?.employeeUsername?.toUpperCase() || 'EMP') : 'ADMIN'}</span>
+                <span className="hidden xs:inline">Operador: {userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'}</span>
+              </p>
             </div>
           </div>
         </div>
@@ -1009,7 +1619,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             
             {/* 1. INITIAL TERMINAL SCREEN: Nueva Orden o Caja Cerrada */}
             {!isCreatingOrder ? (
-              <div className="flex-grow flex flex-col justify-center items-center max-w-4xl mx-auto w-full py-10 space-y-8 overflow-y-auto no-scrollbar">
+              <div className="flex-grow flex flex-col justify-start md:justify-center items-center max-w-4xl mx-auto w-full py-6 md:py-10 space-y-6 md:space-y-8 overflow-y-auto no-scrollbar">
                 
                 {/* Greeting / Brand Title */}
                 <div className="text-center space-y-2">
@@ -1240,6 +1850,10 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                             <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px] font-black px-2.5 py-1 rounded-full uppercase flex items-center gap-1">
                               Para Llevar
                             </span>
+                          ) : orderType === 'domicilio' ? (
+                            <span className="bg-blue-500/20 text-blue-400 border border-blue-500/30 text-[10px] font-black px-2.5 py-1 rounded-full uppercase flex items-center gap-1">
+                              📍 Domicilio
+                            </span>
                           ) : null}
                         </h2>
                         <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mt-0.5">Haz clic en los productos para agregarlos al pedido</p>
@@ -1296,7 +1910,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                 </div>
 
                 {/* Dynamic Product Grid - Fullscreen */}
-                <div className="flex-grow overflow-y-auto no-scrollbar pb-4">
+                <div className="flex-grow overflow-y-auto no-scrollbar pb-24 md:pb-6">
                   <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 gap-3.5">
                     {filteredProducts.map(p => {
                       const hasOffer = p.offerPrice !== undefined && p.offerPrice > 0;
@@ -1359,9 +1973,9 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                   </div>
                 </div>
 
-                {/* 🛒 PANEL EN VIVO DE PRODUCTOS EN EL CARRITO */}
+                {/* 🛒 PANEL EN VIVO DE PRODUCTOS EN EL CARRITO (Solo desktop) */}
                 {cart.length > 0 && (
-                  <div className="flex-shrink-0 bg-brand-dark/40 border-t border-white/5 p-4 space-y-2 max-h-44 overflow-y-auto no-scrollbar">
+                  <div className="hidden md:block flex-shrink-0 bg-brand-dark/40 border-t border-white/5 p-4 space-y-2 max-h-44 overflow-y-auto no-scrollbar">
                     <span className="block text-[10px] font-black text-gray-400 uppercase tracking-widest font-mono">Detalle del Pedido Actual:</span>
                     <div className="space-y-2">
                       {cart.map((item) => {
@@ -1429,8 +2043,8 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                   </div>
                 )}
 
-                {/* 🛒 FLOATING STICKY ACTION BOTTOM BAR (Trigger Payment Methods "cuando elija") */}
-                <div className="flex-shrink-0 bg-brand-card/95 border-t border-white/10 p-4 flex flex-col sm:flex-row items-center justify-between gap-4 z-10 backdrop-blur shadow-2xl">
+                {/* 🛒 FLOATING STICKY ACTION BOTTOM BAR (Solo desktop) */}
+                <div className="hidden md:flex flex-shrink-0 bg-brand-card/95 border-t border-white/10 p-4 flex-col sm:flex-row items-center justify-between gap-4 z-10 backdrop-blur shadow-2xl">
                   
                   {/* Summary */}
                   <div className="flex items-center gap-4">
@@ -1479,17 +2093,199 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                         </button>
                       </>
                     ) : (
-                      <button
-                        onClick={() => setIsCheckoutDrawerOpen(true)}
-                        disabled={cart.length === 0}
-                        className="flex-grow sm:flex-grow-0 bg-brand-primary text-brand-dark px-8 py-3.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-[0_4px_16px_rgba(245,158,11,0.25)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98]"
-                      >
-                        SELECCIONAR MÉTODO DE PAGO ({formatMoney(cartTotal)}) →
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowSaveToTableModal(true)}
+                          disabled={cart.length === 0}
+                          className="bg-emerald-500/10 hover:bg-emerald-500 text-emerald-400 hover:text-white px-5 py-3.5 rounded-xl text-xs font-black uppercase tracking-wider border border-emerald-500/20 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                        >
+                          <Utensils size={14} /> Guardar en Mesa (Dejar Abierto)
+                        </button>
+                        <button
+                          onClick={() => setIsCheckoutDrawerOpen(true)}
+                          disabled={cart.length === 0}
+                          className="flex-grow sm:flex-grow-0 bg-brand-primary text-brand-dark px-6 sm:px-8 py-3.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-[0_4px_16px_rgba(245,158,11,0.25)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98]"
+                        >
+                          SELECCIONAR MÉTODO DE PAGO ({formatMoney(cartTotal)}) →
+                        </button>
+                      </>
                     )}
                   </div>
 
                 </div>
+
+                {/* 📱 MOBILE COMPACT STICKY CART BAR */}
+                {cart.length > 0 && (
+                  <div className="md:hidden fixed bottom-4 left-4 right-4 bg-brand-card border border-white/10 p-3.5 rounded-2xl flex items-center justify-between z-30 shadow-[0_10px_30px_rgba(0,0,0,0.8)] backdrop-blur">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-brand-primary/10 border border-brand-primary/20 flex items-center justify-center text-brand-primary">
+                        <ShoppingBag size={18} />
+                      </div>
+                      <div>
+                        <span className="text-[9px] text-gray-400 uppercase font-bold block font-mono">Pedido actual</span>
+                        <h4 className="text-xs font-black text-white font-mono">
+                          {cart.reduce((sum, i) => sum + i.qty, 0)} Items • <span className="text-brand-primary">{formatMoney(cartTotal)}</span>
+                        </h4>
+                      </div>
+                    </div>
+                    
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileCartDrawer(true)}
+                      className="bg-brand-primary text-brand-dark px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md active:scale-95 cursor-pointer"
+                    >
+                      Ver Pedido ({formatMoney(cartTotal)})
+                    </button>
+                  </div>
+                )}
+
+                {/* 📱 MOBILE CART DRAWER OVERLAY */}
+                {showMobileCartDrawer && (
+                  <div className="fixed inset-0 bg-brand-dark/95 z-40 flex items-end md:hidden backdrop-blur-sm">
+                    <div className="w-full bg-brand-card border-t border-white/10 rounded-t-[2.5rem] p-6 space-y-6 max-h-[85vh] overflow-y-auto shadow-2xl flex flex-col">
+                      
+                      {/* Header */}
+                      <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                        <div className="flex items-center gap-3">
+                          <ShoppingBag size={20} className="text-brand-primary" />
+                          <div>
+                            <h3 className="text-sm font-black text-white uppercase tracking-wider">Mi Pedido Actual</h3>
+                            <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">
+                              {cart.reduce((sum, i) => sum + i.qty, 0)} Items Seleccionados
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMobileCartDrawer(false)}
+                          className="text-gray-400 hover:text-white p-2 rounded-xl bg-white/5 transition"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+
+                      {/* Cart Items List */}
+                      <div className="flex-grow overflow-y-auto space-y-3 no-scrollbar max-h-[35vh]">
+                        {cart.map((item) => {
+                          const itemSubtotal = item.price * item.qty;
+                          return (
+                            <div key={item.id} className="flex items-center justify-between bg-brand-dark/40 p-3.5 rounded-2xl border border-white/5 text-xs">
+                              <div className="flex-grow pr-3">
+                                <p className="font-bold text-white leading-tight">{item.product.name}</p>
+                                {item.selectedVariant && (
+                                  <span className="text-[9px] text-gray-400 font-bold block mt-0.5 uppercase">
+                                    Tamaño: {item.selectedVariant.name}
+                                  </span>
+                                )}
+                                {item.selectedExtras && item.selectedExtras.length > 0 && (
+                                  <span className="text-[9px] text-green-400 font-bold block mt-0.5">
+                                    + {item.selectedExtras.map(e => e.name).join(', ')}
+                                  </span>
+                                )}
+                                <p className="text-[9px] text-gray-500 font-mono mt-1">
+                                  {formatMoney(item.price)} c/u
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-3">
+                                {/* Quantity Controls */}
+                                <div className="flex items-center bg-white/5 rounded-lg border border-white/10">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateCartQty(item.id, -1)}
+                                    className="p-1 text-gray-400 hover:text-white transition cursor-pointer"
+                                  >
+                                    <Minus size={11} />
+                                  </button>
+                                  <span className="px-2 text-xs font-black font-mono text-white min-w-[1.2rem] text-center">
+                                    {item.qty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateCartQty(item.id, 1)}
+                                    className="p-1 text-gray-400 hover:text-white transition cursor-pointer"
+                                  >
+                                    <Plus size={11} />
+                                  </button>
+                                </div>
+
+                                {/* Price Subtotal */}
+                                <span className="font-black font-mono text-brand-primary min-w-[3.5rem] text-right">
+                                  {formatMoney(itemSubtotal)}
+                                </span>
+
+                                {/* Remove Button */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    removeFromCart(item.id);
+                                    if (cart.length <= 1) {
+                                      setShowMobileCartDrawer(false);
+                                    }
+                                  }}
+                                  className="text-gray-500 hover:text-red-400 p-1.5 rounded-lg transition"
+                                  title="Eliminar"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Total Summary */}
+                      <div className="border-t border-white/10 pt-4 space-y-4">
+                        <div className="flex justify-between items-center">
+                          <span className="text-xs font-black text-gray-400 uppercase tracking-wider font-mono">Total a Pagar:</span>
+                          <span className="text-xl font-black text-brand-primary font-mono">{formatMoney(cartTotal)}</span>
+                        </div>
+
+                        {/* Actions Grid */}
+                        <div className="flex flex-col gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMobileCartDrawer(false);
+                              setIsCheckoutDrawerOpen(true);
+                            }}
+                            className="w-full bg-brand-primary text-brand-dark py-3.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all shadow-[0_4px_16px_rgba(245,158,11,0.25)] flex items-center justify-center gap-2"
+                          >
+                            Continuar al Pago ({formatMoney(cartTotal)}) →
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMobileCartDrawer(false);
+                                setShowSaveToTableModal(true);
+                              }}
+                              className="w-full bg-emerald-500/10 hover:bg-emerald-500 hover:text-white text-emerald-400 py-3 rounded-xl text-xs font-black uppercase border border-emerald-500/20 transition flex items-center justify-center gap-1.5"
+                            >
+                              <Utensils size={13} /> Guardar en Mesa
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm('¿Estás seguro de vaciar el carrito actual?')) {
+                                  setCart([]);
+                                  setShowMobileCartDrawer(false);
+                                }
+                              }}
+                              className="w-full bg-red-500/10 hover:bg-red-500 hover:text-white text-red-500 py-3 rounded-xl text-xs font-black uppercase border border-red-500/20 transition flex items-center justify-center gap-1"
+                            >
+                              Limpiar Todo
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                    </div>
+                  </div>
+                )}
 
               </div>
             )}
@@ -1736,41 +2532,49 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                 {/* Print Stylesheet Injection */}
                 <style dangerouslySetInnerHTML={{ __html: `
                   @media print {
-                    #root, header, nav, footer, .no-print, button, .modal-backdrop {
-                      display: none !important;
+                    @page {
+                      margin: 0;
+                      size: auto;
                     }
+                    html, body {
+                      background: white !important;
+                      color: black !important;
+                      margin: 0 !important;
+                      padding: 0 !important;
+                      width: 100% !important;
+                      height: auto !important;
+                      font-family: 'Courier New', Courier, monospace !important;
+                    }
+                    /* Hide everything by default */
                     body {
-                      background: white !important;
-                      color: black !important;
+                      visibility: hidden !important;
                     }
-                    .print-modal-overlay {
-                      position: absolute !important;
-                      background: white !important;
-                      padding: 0 !important;
-                      margin: 0 !important;
-                      inset: 0 !important;
-                      display: block !important;
-                      z-index: auto !important;
+                    /* Show only the thermal ticket */
+                    .thermal-ticket, .thermal-ticket * {
+                      visibility: visible !important;
                     }
-                    .print-modal-card {
-                      background: white !important;
-                      box-shadow: none !important;
-                      border: none !important;
-                      max-width: 100% !important;
-                      width: 100% !important;
-                      padding: 0 !important;
-                      margin: 0 !important;
-                      border-radius: 0 !important;
-                    }
+                    /* Fit and format thermal ticket for absolute page printing */
                     .thermal-ticket {
+                      position: absolute !important;
+                      left: 0 !important;
+                      top: 0 !important;
                       width: 100% !important;
                       max-width: 100% !important;
+                      max-height: none !important;
+                      overflow: visible !important;
                       border: none !important;
                       box-shadow: none !important;
-                      padding: 10px !important;
+                      padding: 8px !important;
                       margin: 0 !important;
                       background: white !important;
                       color: black !important;
+                      font-size: 11px !important;
+                      line-height: 1.2 !important;
+                    }
+                    /* Ensure elements marked with no-print are strictly hidden */
+                    .no-print, .no-print * {
+                      display: none !important;
+                      visibility: hidden !important;
                     }
                   }
                 `}} />
@@ -1838,7 +2642,11 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                         {formatDateFriendly(lastSuccessOrder.date, lastSuccessOrder.time)}
                       </p>
                       <p className="text-[9.5px] text-black font-black uppercase tracking-wider mt-1 border border-black/15 py-1 rounded">
-                        {lastSuccessOrder.orderType === 'comer_aqui' ? `Mesa: ${lastSuccessOrder.tableName || 'S/N'}` : 'Para Llevar'}
+                        {lastSuccessOrder.orderType === 'comer_aqui' 
+                          ? `Mesa: ${lastSuccessOrder.tableName || 'S/N'}` 
+                          : lastSuccessOrder.orderType === 'domicilio' 
+                            ? '📍 A Domicilio' 
+                            : 'Para Llevar'}
                       </p>
                     </div>
 
@@ -1895,24 +2703,47 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                   </div>
 
                   {/* Actions */}
-                  <div className="grid grid-cols-2 gap-3 pt-2 no-print">
-                    <button
-                      onClick={() => {
-                        window.print();
-                      }}
-                      className="bg-white/5 hover:bg-white/10 text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-wider border border-white/5 transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Printer size={14} /> Imprimir
-                    </button>
+                  <div className="flex flex-col gap-2.5 pt-2 no-print">
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        onClick={() => {
+                          handlePrintTicket();
+                        }}
+                        className="bg-brand-primary text-brand-dark hover:brightness-110 font-bold py-3.5 rounded-xl text-xs uppercase tracking-wider border border-brand-primary/10 transition flex items-center justify-center gap-1.5 cursor-pointer shadow-lg"
+                      >
+                        <Printer size={14} /> Imprimir Ticket
+                      </button>
+                      <button
+                        onClick={() => {
+                          setLastSuccessOrder(null);
+                          // Clear cart and prepare for a brand new sale immediately!
+                          setCart([]);
+                          setOrderType(null);
+                          setSelectedTable('');
+                          setActiveTabId(null);
+                          setCustomTableInput('');
+                          setIsCreatingOrder(true);
+                          setIsOrderTypeModalOpen(true);
+                        }}
+                        className="bg-white/5 hover:bg-white/10 text-white font-black py-3.5 rounded-xl text-xs uppercase tracking-wider border border-white/10 transition cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <PlusCircle size={14} /> Nueva Venta
+                      </button>
+                    </div>
+
                     <button
                       onClick={() => {
                         setLastSuccessOrder(null);
                         setIsCreatingOrder(false);
                       }}
-                      className="bg-brand-primary text-brand-dark font-black py-3.5 rounded-xl text-xs uppercase tracking-wider transition hover:brightness-110 cursor-pointer"
+                      className="w-full bg-white/5 hover:bg-white/10 text-gray-300 font-bold py-3 rounded-xl text-xs uppercase tracking-wider transition cursor-pointer"
                     >
-                      Siguiente Venta
+                      Cerrar y Volver al Inicio
                     </button>
+
+                    <p className="text-[10px] text-gray-400 italic bg-brand-dark/50 p-2.5 rounded-xl border border-white/5 font-sans leading-relaxed">
+                      💡 <strong>Tip de Impresión:</strong> Para un resultado perfecto en tu tiquetera térmica, asegúrate de desactivar los "Encabezados y pies de página" en los ajustes de impresión del navegador. Si estás usando la vista de edición en AI Studio, abre la app en una pestaña nueva desde la esquina superior para imprimir de forma óptima.
+                    </p>
                   </div>
 
                 </div>
@@ -1934,9 +2765,19 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             className="flex-grow flex flex-col md:flex-row gap-6 overflow-hidden min-h-0"
           >
             {/* Sales List */}
-            <div className="flex-grow md:w-2/3 bg-brand-card/30 border border-white/5 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0">
+            <div className={`flex-grow md:w-2/3 bg-brand-card/30 border border-white/5 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0 ${selectedOrderForDetail ? 'hidden md:flex' : 'flex'}`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4 flex-shrink-0">
-                <h3 className="text-base font-black uppercase tracking-wider text-white">Listado de Ventas</h3>
+                <div className="flex items-center gap-3">
+                  <h3 className="text-base font-black uppercase tracking-wider text-white">Listado de Ventas</h3>
+                  {posOrders.length > 0 && userRole === 'admin' && (
+                    <button
+                      onClick={handleClearAllPOSOrders}
+                      className="bg-red-500/15 text-red-400 hover:bg-red-500 hover:text-white px-2.5 py-1 rounded-lg text-[10px] uppercase font-bold tracking-wider transition flex items-center gap-1 cursor-pointer border border-red-500/20"
+                    >
+                      <Trash2 size={12} /> Borrar Todo
+                    </button>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-400">Filtrar Fecha:</span>
                   <input
@@ -1972,16 +2813,22 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                               {order.status === 'cancelado' ? 'Cancelado' : 'Completado'}
                             </span>
                           </div>
-                          <p className="text-xs text-gray-500 mt-1 font-mono flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs text-gray-400 mt-1 font-mono flex items-center gap-1.5 flex-wrap">
                             <span>Hora: {order.time}</span>
                             <span>•</span>
                             <span>{order.items.reduce((sum, i) => sum + i.qty, 0)} items</span>
                             <span>•</span>
                             {order.orderType === 'comer_aqui' ? (
                               <span className="text-emerald-400 font-bold">Mesa: {order.tableName || 'Mesa'}</span>
+                            ) : order.orderType === 'domicilio' ? (
+                              <span className="text-blue-400 font-bold">📍 Domicilio</span>
                             ) : (
-                              <span className="text-amber-400 font-bold">Para Llevar</span>
+                              <span className="text-amber-400 font-bold font-semibold">Para Llevar</span>
                             )}
+                            <span>•</span>
+                            <span className="bg-brand-primary/10 text-brand-primary px-1.5 py-0.5 rounded text-[9px] font-bold">
+                              👤 {order.operatorName || 'Administrador Master'}
+                            </span>
                           </p>
                         </div>
 
@@ -2003,11 +2850,18 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             </div>
 
             {/* Sale Details Panel */}
-            <div className="md:w-1/3 bg-brand-card border border-white/10 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0">
+            <div className={`md:w-1/3 bg-brand-card border border-white/10 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0 ${selectedOrderForDetail ? 'flex' : 'hidden md:flex'}`}>
               {selectedOrderForDetail ? (
                 <div className="h-full flex flex-col justify-between overflow-hidden">
                   <div className="overflow-hidden flex flex-col">
                      <div className="border-b border-white/10 pb-4 mb-4 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrderForDetail(null)}
+                        className="md:hidden flex items-center gap-1 text-xs text-brand-primary font-bold mb-3 uppercase cursor-pointer"
+                      >
+                        ← Volver al Listado
+                      </button>
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest font-mono">ID Venta</span>
@@ -2017,6 +2871,10 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                           <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[9px] font-black px-2.5 py-1 rounded-full uppercase">
                             Mesa: {selectedOrderForDetail.tableName || 'Mesa'}
                           </span>
+                        ) : selectedOrderForDetail.orderType === 'domicilio' ? (
+                          <span className="bg-blue-500/20 text-blue-400 border border-blue-500/30 text-[9px] font-black px-2.5 py-1 rounded-full uppercase">
+                            📍 Domicilio
+                          </span>
                         ) : (
                           <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] font-black px-2.5 py-1 rounded-full uppercase">
                             Para Llevar
@@ -2024,6 +2882,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                         )}
                       </div>
                       <p className="text-xs text-gray-400 mt-1 font-mono">Registrado: {selectedOrderForDetail.date} a las {selectedOrderForDetail.time}</p>
+                      <p className="text-xs text-gray-400 mt-1 font-mono">Cajero/Operador: <span className="text-brand-primary font-bold">{selectedOrderForDetail.operatorName || 'Administrador Master'}</span></p>
                     </div>
 
                     <div className="flex-grow overflow-y-auto no-scrollbar space-y-3">
@@ -2051,7 +2910,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                     </div>
                   </div>
 
-                  {selectedOrderForDetail.status === 'completado' && (
+                  {selectedOrderForDetail.status === 'completado' && userRole === 'admin' && (
                     <button
                       onClick={() => handleCancelOrder(selectedOrderForDetail.id)}
                       className="w-full bg-red-500/10 border border-red-500/20 hover:bg-red-500 text-red-500 hover:text-white py-3 font-bold rounded-xl text-xs sm:text-sm uppercase tracking-wide mt-4 transition cursor-pointer"
@@ -2080,8 +2939,9 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.2 }}
-            className="grid grid-cols-1 lg:grid-cols-3 gap-6 overflow-y-auto no-scrollbar pb-10"
+            className="flex-grow overflow-y-auto no-scrollbar pb-10 flex flex-col"
           >
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Session Summary Card */}
             <div className="bg-brand-card border border-white/10 rounded-[2rem] p-6 flex flex-col justify-between">
               <div>
@@ -2266,6 +3126,107 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                 )}
               </div>
             </div>
+
+            </div>
+
+            {/* Historial de Turnos y Cortes */}
+            <div className="bg-brand-card border border-white/10 rounded-[2rem] p-6 mt-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4 mb-4">
+                <div>
+                  <h3 className="text-base font-black uppercase tracking-wider text-white">Historial de Turnos y Cortes de Caja</h3>
+                  <p className="text-xs text-gray-400 mt-1">Control diario y por turnos de los arqueos de efectivo registrados.</p>
+                </div>
+                <div className="bg-brand-dark/40 px-3.5 py-1.5 rounded-xl border border-white/5 text-xs text-gray-300 font-mono">
+                  Total Cortes: <span className="text-brand-primary font-bold">{allSessions.filter(s => s.status === 'cerrada').length}</span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto no-scrollbar">
+                <table className="w-full text-left border-collapse min-w-[700px]">
+                  <thead>
+                    <tr className="border-b border-white/5 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                      <th className="pb-3 pr-2">Apertura</th>
+                      <th className="pb-3 px-2">Cierre</th>
+                      <th className="pb-3 px-2">Fondo Inicial</th>
+                      <th className="pb-3 px-2">Efectivo Esperado</th>
+                      <th className="pb-3 px-2">Efectivo Real</th>
+                      <th className="pb-3 px-2">Diferencia</th>
+                      <th className="pb-3 px-2">Operador</th>
+                      <th className="pb-3 pl-2 text-right">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-xs font-mono">
+                    {allSessions
+                      .sort((a, b) => b.id.localeCompare(a.id))
+                      .map((sess) => {
+                        const expected = sess.closingAmountExpected;
+                        const real = sess.closingAmountReal ?? 0;
+                        const diff = sess.status === 'cerrada' ? real - expected : 0;
+                        return (
+                          <tr key={sess.id} className="hover:bg-white/[2%] transition-colors">
+                            <td className="py-3.5 pr-2">
+                              <div className="font-sans text-white font-bold">{sess.openedAt ? sess.openedAt.split(' ')[0] : ''}</div>
+                              <div className="text-[10px] text-gray-500">{sess.openedAt ? sess.openedAt.split(' ')[1] : ''}</div>
+                              {sess.openedBy && (
+                                <div className="text-[9px] text-brand-primary/80 mt-0.5">👤 {sess.openedBy}</div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-2">
+                              {sess.closedAt ? (
+                                <>
+                                  <div className="font-sans text-white font-bold">{sess.closedAt.split(' ')[0]}</div>
+                                  <div className="text-[10px] text-gray-500">{sess.closedAt.split(' ')[1]}</div>
+                                  {sess.closedBy && (
+                                    <div className="text-[9px] text-gray-400 mt-0.5">👤 {sess.closedBy}</div>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-gray-500">—</span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-2 text-white font-bold">{formatMoney(sess.openingAmount)}</td>
+                            <td className="py-3.5 px-2 text-white font-bold">{formatMoney(expected)}</td>
+                            <td className="py-3.5 px-2 text-white font-bold">
+                              {sess.status === 'cerrada' ? formatMoney(real) : <span className="text-gray-500">—</span>}
+                            </td>
+                            <td className="py-3.5 px-2 font-bold">
+                              {sess.status === 'cerrada' ? (
+                                diff === 0 ? (
+                                  <span className="text-green-400">Cuadrada ($0)</span>
+                                ) : diff > 0 ? (
+                                  <span className="text-blue-400">Sobrante (+{formatMoney(diff)})</span>
+                                ) : (
+                                  <span className="text-red-400">Faltante ({formatMoney(diff)})</span>
+                                )
+                              ) : (
+                                <span className="text-gray-500">—</span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-2 text-gray-300 font-sans">
+                              {sess.openedBy || '—'}
+                            </td>
+                            <td className="py-3.5 pl-2 text-right">
+                              <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider inline-block ${
+                                sess.status === 'abierta' ? 'bg-green-500/10 text-green-500 border border-green-500/20' : 'bg-gray-500/10 text-gray-400 border border-white/5'
+                              }`}>
+                                {sess.status}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                    {allSessions.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-8 text-center text-gray-500 font-sans">
+                          No hay registros de cortes de caja disponibles.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </motion.div>
         )}
 
@@ -2281,19 +3242,54 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             className="flex-grow overflow-y-auto no-scrollbar pb-10 space-y-6"
           >
             {/* Filter buttons */}
-            <div className="flex gap-2 border-b border-white/5 pb-4">
-              {['diario', 'semanal', 'mensual'].map((p) => (
-                <button
-                  key={p}
-                  onClick={() => setReportPeriod(p as any)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    reportPeriod === p ? 'bg-brand-primary text-brand-dark' : 'bg-brand-card text-gray-400 hover:text-white border border-white/5'
-                  }`}
-                >
-                  Periodo {p === 'diario' ? 'Hoy' : p === 'semanal' ? 'Últimos 7 Días' : 'Últimos 30 Días'}
-                </button>
-              ))}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-white/5 pb-4">
+              <div className="flex flex-wrap gap-2">
+                {['diario', 'semanal', 'mensual', 'personalizado'].map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setReportPeriod(p as any)}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
+                      reportPeriod === p ? 'bg-brand-primary text-brand-dark' : 'bg-brand-card text-gray-400 hover:text-white border border-white/5'
+                    }`}
+                  >
+                    {p === 'diario' ? 'Hoy 🗓️' : p === 'semanal' ? 'Últimos 7 Días 📅' : p === 'mensual' ? 'Últimos 30 Días 📊' : 'Personalizado ⚙️'}
+                  </button>
+                ))}
+              </div>
+
+              {/* PDF / Print Button */}
+              <button
+                type="button"
+                onClick={handlePrintFullReport}
+                className="bg-brand-primary/10 hover:bg-brand-primary hover:text-brand-dark text-brand-primary border border-brand-primary/20 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-[0_4px_12px_rgba(245,158,11,0.15)] hover:scale-[1.01] active:scale-[0.98]"
+              >
+                <FileText size={14} /> Exportar Reporte a PDF / Imprimir
+              </button>
             </div>
+
+            {/* Custom Range Picker */}
+            {reportPeriod === 'personalizado' && (
+              <div className="bg-brand-card/50 border border-white/10 rounded-[1.5rem] p-5 flex flex-col sm:flex-row items-end gap-4 animate-fadeIn">
+                <div className="flex-1 w-full space-y-1.5">
+                  <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider font-mono block">Fecha Inicio:</span>
+                  <input
+                    type="date"
+                    value={reportStartDate}
+                    onChange={(e) => setReportStartDate(e.target.value)}
+                    className="w-full bg-brand-dark/50 border border-white/15 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-brand-primary font-mono"
+                  />
+                </div>
+                <div className="flex-1 w-full space-y-1.5">
+                  <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider font-mono block">Fecha Fin:</span>
+                  <input
+                    type="date"
+                    value={reportEndDate}
+                    onChange={(e) => setReportEndDate(e.target.value)}
+                    className="w-full bg-brand-dark/50 border border-white/15 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-brand-primary font-mono"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* KPI Totales Dashboard */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2333,7 +3329,13 @@ export default function POSModule({ categories, products, saveProduct, deletePro
               {/* custom SVG bar chart */}
               <div className="bg-brand-card border border-white/10 rounded-[2rem] p-5 sm:p-6 flex flex-col justify-between">
                 <div>
-                  <h3 className="text-sm font-black uppercase tracking-wider text-white mb-6">Tendencia de Ventas (Últimos 7 Días)</h3>
+                  <h3 className="text-sm font-black uppercase tracking-wider text-white mb-6">
+                    {reportPeriod === 'diario' || reportPeriod === 'semanal' 
+                      ? 'Tendencia de Ventas (Últimos 7 Días)' 
+                      : reportPeriod === 'mensual' 
+                        ? 'Tendencia de Ventas (Últimos 15 Días)' 
+                        : 'Tendencia de Ventas (Rango Seleccionado)'}
+                  </h3>
                   
                   {/* SVG Drawing area */}
                   <div className="w-full h-64 flex items-end gap-2 px-2 border-b border-l border-white/10 relative">
@@ -2402,6 +3404,67 @@ export default function POSModule({ categories, products, saveProduct, deletePro
               </div>
             </div>
 
+            {/* Payment Method Distribution Visualizer */}
+            <div className="bg-brand-card border border-white/10 rounded-[2rem] p-6 space-y-6">
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-wider text-white">Distribución de Métodos de Pago</h3>
+                <p className="text-[10px] text-gray-500 font-bold uppercase tracking-widest mt-0.5">Participación de cada método de cobro en el periodo seleccionado</p>
+              </div>
+
+              {reports.totalSales > 0 ? (
+                <div className="space-y-4">
+                  {/* Segmented bar */}
+                  <div className="h-4 w-full bg-white/5 rounded-full overflow-hidden flex">
+                    <div 
+                      style={{ width: `${((reports.cash / reports.totalSales) * 100)}%` }} 
+                      className="bg-green-500 h-full transition-all" 
+                      title={`Efectivo: ${((reports.cash / reports.totalSales) * 100).toFixed(1)}%`}
+                    />
+                    <div 
+                      style={{ width: `${((reports.transfer / reports.totalSales) * 100)}%` }} 
+                      className="bg-blue-500 h-full transition-all" 
+                      title={`Transferencia: ${((reports.transfer / reports.totalSales) * 100).toFixed(1)}%`}
+                    />
+                    <div 
+                      style={{ width: `${((reports.card / reports.totalSales) * 100)}%` }} 
+                      className="bg-purple-500 h-full transition-all" 
+                      title={`Tarjeta: ${((reports.card / reports.totalSales) * 100).toFixed(1)}%`}
+                    />
+                  </div>
+
+                  {/* Segment labels breakdown list */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="bg-brand-dark/20 border border-white/5 p-4 rounded-2xl flex items-center gap-3">
+                      <div className="w-2.5 h-2.5 rounded-full bg-green-500" />
+                      <div>
+                        <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider block">Efectivo 💵</span>
+                        <span className="text-sm font-black text-white font-mono">{formatMoney(reports.cash)}</span>
+                        <span className="text-[10px] text-green-400 font-mono block">({((reports.cash / reports.totalSales) * 100).toFixed(1)}%)</span>
+                      </div>
+                    </div>
+                    <div className="bg-brand-dark/20 border border-white/5 p-4 rounded-2xl flex items-center gap-3">
+                      <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                      <div>
+                        <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider block">Transferencia 📲</span>
+                        <span className="text-sm font-black text-white font-mono">{formatMoney(reports.transfer)}</span>
+                        <span className="text-[10px] text-blue-400 font-mono block">({((reports.transfer / reports.totalSales) * 100).toFixed(1)}%)</span>
+                      </div>
+                    </div>
+                    <div className="bg-brand-dark/20 border border-white/5 p-4 rounded-2xl flex items-center gap-3">
+                      <div className="w-2.5 h-2.5 rounded-full bg-purple-500" />
+                      <div>
+                        <span className="text-[10px] font-black text-gray-500 uppercase tracking-wider block">Tarjeta 💳</span>
+                        <span className="text-sm font-black text-white font-mono">{formatMoney(reports.card)}</span>
+                        <span className="text-[10px] text-purple-400 font-mono block">({((reports.card / reports.totalSales) * 100).toFixed(1)}%)</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs font-bold text-gray-500 text-center py-6">Registra ventas para ver la distribución de métodos de pago.</p>
+              )}
+            </div>
+
           </motion.div>
         )}
 
@@ -2417,7 +3480,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             className="flex-grow flex flex-col md:flex-row gap-6 overflow-hidden min-h-0"
           >
             {/* Left Column: Products Listing and Fast Actions */}
-            <div className="flex-grow md:w-2/3 bg-brand-card/30 border border-white/5 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0">
+            <div className={`flex-grow md:w-2/3 bg-brand-card/30 border border-white/5 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0 ${editingProduct ? 'hidden md:flex' : 'flex'}`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4 flex-shrink-0">
                 <div>
                   <h3 className="text-base font-black uppercase tracking-wider text-white">Catálogo de Productos</h3>
@@ -2494,7 +3557,7 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             </div>
 
             {/* Right Column: Edit/Create Panel */}
-            <div className="md:w-1/3 bg-brand-card border border-white/10 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0">
+            <div className={`md:w-1/3 bg-brand-card border border-white/10 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0 ${editingProduct ? 'flex' : 'hidden md:flex'}`}>
               {editingProduct ? (
                 <form onSubmit={handleSaveProductFromPOS} className="h-full flex flex-col justify-between overflow-hidden">
                   <div className="overflow-hidden flex flex-col space-y-4">
@@ -2570,15 +3633,56 @@ export default function POSModule({ categories, products, saveProduct, deletePro
                         />
                       </div>
 
-                      {/* Image URL */}
-                      <div>
-                        <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">URL de Imagen</label>
-                        <input
-                          type="text"
-                          value={editingProduct.img || ''}
-                          onChange={(e) => setEditingProduct({ ...editingProduct, img: e.target.value })}
-                          className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-brand-primary text-white"
-                        />
+                      {/* Image URL & Local Upload */}
+                      <div className="space-y-2">
+                        <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider">Imagen del Producto</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={editingProduct.img || ''}
+                            onChange={(e) => setEditingProduct({ ...editingProduct, img: e.target.value })}
+                            placeholder="Pegar URL de la imagen o subir..."
+                            className="flex-grow bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-brand-primary text-white"
+                          />
+                          <label className="bg-brand-primary/10 hover:bg-brand-primary hover:text-brand-dark text-brand-primary px-3 py-2 rounded-xl text-[10px] font-bold border border-brand-primary/20 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap">
+                            <span>Subir Local</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  try {
+                                    const compressed = await compressImage(file, 400, 400, 0.7);
+                                    setEditingProduct({ ...editingProduct, img: compressed });
+                                  } catch (err) {
+                                    console.error('Error compressing image:', err);
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      if (typeof reader.result === 'string') {
+                                        setEditingProduct({ ...editingProduct, img: reader.result });
+                                      }
+                                    };
+                                    reader.readAsDataURL(file);
+                                  }
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {editingProduct.img && editingProduct.img.startsWith('data:') && (
+                          <div className="flex justify-between items-center text-[10px] text-green-400 bg-green-500/10 px-2.5 py-1 rounded-lg border border-green-500/15">
+                            <span>✓ Imagen comprimida localmente</span>
+                            <button 
+                              type="button" 
+                              onClick={() => setEditingProduct({ ...editingProduct, img: '' })} 
+                              className="text-red-400 hover:text-red-500 font-bold ml-1 cursor-pointer"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Ordering order */}
@@ -2920,17 +4024,17 @@ export default function POSModule({ categories, products, saveProduct, deletePro
         </div>
       )}
 
-      {/* 🛎️ MODAL: CHOOSE ORDER TYPE (COMER AQUÍ VS PARA LLEVAR) */}
-      {isOrderTypeModalOpen && (
+      {/* 🛎️ MODAL: SAVE TO TABLE / DEJAR ABIERTO */}
+      {showSaveToTableModal && (
         <div className="fixed inset-0 bg-brand-dark/95 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="w-full max-w-md bg-brand-card border border-white/10 rounded-[2rem] p-6 space-y-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div className="flex items-center gap-3">
-                <HelpCircle size={20} className="text-brand-primary" />
-                <h3 className="text-sm font-black text-white uppercase tracking-wider">¿Cómo es el pedido?</h3>
+                <Utensils size={20} className="text-brand-primary" />
+                <h3 className="text-sm font-black text-white uppercase tracking-wider">Dejar Pedido Abierto en Mesa</h3>
               </div>
               <button
-                onClick={() => setIsOrderTypeModalOpen(false)}
+                onClick={() => setShowSaveToTableModal(false)}
                 className="text-gray-400 hover:text-white p-1 rounded-lg hover:bg-white/5 transition"
               >
                 <X size={18} />
@@ -2938,116 +4042,74 @@ export default function POSModule({ categories, products, saveProduct, deletePro
             </div>
 
             <div className="space-y-6">
-              {/* Main Order Type Options */}
-              <div className="grid grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderType('llevar');
-                    setSelectedTable('');
-                    setIsCreatingOrder(true);
-                    setIsOrderTypeModalOpen(false);
-                  }}
-                  className={`py-5 px-4 rounded-2xl border flex flex-col items-center justify-center gap-2.5 transition-all cursor-pointer ${
-                    orderType === 'llevar'
-                      ? 'border-brand-primary bg-brand-primary/10 text-brand-primary shadow-[0_0_15px_rgba(245,158,11,0.1)]'
-                      : 'border-white/5 bg-white/5 text-gray-300 hover:border-white/10 hover:bg-white/10'
-                  }`}
-                >
-                  <ShoppingBag size={24} className={orderType === 'llevar' ? 'text-brand-primary' : 'text-gray-400'} />
-                  <span className="text-xs font-black uppercase tracking-wider">Para Llevar</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderType('comer_aqui');
-                    setSelectedTable('');
-                    setCustomTableInput('');
-                  }}
-                  className={`py-5 px-4 rounded-2xl border flex flex-col items-center justify-center gap-2.5 transition-all cursor-pointer ${
-                    orderType === 'comer_aqui'
-                      ? 'border-brand-primary bg-brand-primary/10 text-brand-primary shadow-[0_0_15px_rgba(245,158,11,0.1)]'
-                      : 'border-white/5 bg-white/5 text-gray-300 hover:border-white/10 hover:bg-white/10'
-                  }`}
-                >
-                  <Utensils size={24} className={orderType === 'comer_aqui' ? 'text-brand-primary' : 'text-gray-400'} />
-                  <span className="text-xs font-black uppercase tracking-wider">Comer Aquí</span>
-                </button>
-              </div>
-
-              {/* Table Selector for Comer Aquí */}
-              {orderType === 'comer_aqui' && (
-                <div className="space-y-4 border-t border-white/5 pt-4">
-                  <div>
-                    <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Selecciona una Mesa:</span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'].map((mesaName) => {
-                        const isSelected = selectedTable === mesaName && !customTableInput;
-                        return (
-                          <button
-                            key={mesaName}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTable(mesaName);
-                              setCustomTableInput('');
-                            }}
-                            className={`py-2 px-3 rounded-xl text-xs font-bold uppercase transition-all cursor-pointer ${
-                              isSelected
-                                ? 'bg-brand-primary text-brand-dark shadow-[0_0_15px_rgba(245,158,11,0.3)]'
-                                : 'bg-white/5 text-gray-300 hover:bg-white/10'
-                            }`}
-                          >
-                            {mesaName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
-                      O mesa personalizada:
-                    </label>
-                    <input
-                      type="text"
-                      value={customTableInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCustomTableInput(val);
-                        setSelectedTable(val);
-                      }}
-                      placeholder="Ej: Terraza 2, Barra, VIP..."
-                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-brand-primary font-bold"
-                    />
-                  </div>
-
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      disabled={!selectedTable.trim()}
-                      onClick={() => {
-                        if (!selectedTable.trim()) return;
-                        setIsCreatingOrder(true);
-                        setIsOrderTypeModalOpen(false);
-                      }}
-                      className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
-                        selectedTable.trim()
-                          ? 'bg-brand-primary text-brand-dark hover:brightness-110 cursor-pointer'
-                          : 'bg-white/5 text-gray-500 cursor-not-allowed'
-                      }`}
-                    >
-                      Confirmar e Iniciar Pedido
-                    </button>
+              <div className="space-y-4">
+                <div>
+                  <span className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-2">Selecciona una Mesa:</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(settings?.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6']).map((mesaName) => {
+                      const isSelected = selectedTable === mesaName && !customTableInput;
+                      return (
+                        <button
+                          key={mesaName}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTable(mesaName);
+                            setCustomTableInput('');
+                          }}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold uppercase transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-brand-primary text-brand-dark shadow-[0_0_15px_rgba(245,158,11,0.3)]'
+                              : 'bg-white/5 text-gray-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {mesaName}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              )}
 
-              {/* Back out / Cancel */}
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                    O escribe una mesa personalizada:
+                  </label>
+                  <input
+                    type="text"
+                    value={customTableInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomTableInput(val);
+                      setSelectedTable(val);
+                    }}
+                    placeholder="Ej: Terraza 2, Barra, VIP..."
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-brand-primary font-bold"
+                  />
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={!selectedTable.trim()}
+                    onClick={() => {
+                      if (!selectedTable.trim()) return;
+                      handleChooseTableAndSave(selectedTable);
+                    }}
+                    className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
+                      selectedTable.trim()
+                        ? 'bg-brand-primary text-brand-dark hover:brightness-110 cursor-pointer'
+                        : 'bg-white/5 text-gray-500 cursor-not-allowed'
+                    }`}
+                  >
+                    Confirmar y Guardar Abierta
+                  </button>
+                </div>
+              </div>
+
+              {/* Cancel Button */}
               <div className="flex items-center gap-2 pt-2 border-t border-white/5">
                 <button
                   type="button"
-                  onClick={() => setIsOrderTypeModalOpen(false)}
+                  onClick={() => setShowSaveToTableModal(false)}
                   className="w-full bg-white/5 hover:bg-white/10 text-gray-400 py-2.5 rounded-xl text-xs font-black uppercase transition cursor-pointer"
                 >
                   Cancelar

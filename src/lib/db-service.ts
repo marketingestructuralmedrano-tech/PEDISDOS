@@ -72,12 +72,30 @@ export function subscribeToSettings(onUpdate: (settings: SiteSettings) => void) 
 }
 
 // Update Settings
+function removeUndefinedFields(obj: any): any {
+  if (obj === null || obj === undefined) return null;
+  if (Array.isArray(obj)) {
+    return obj.map(removeUndefinedFields);
+  }
+  if (typeof obj === 'object') {
+    const cleaned: any = {};
+    for (const key of Object.keys(obj)) {
+      if (obj[key] !== undefined) {
+        cleaned[key] = removeUndefinedFields(obj[key]);
+      }
+    }
+    return cleaned;
+  }
+  return obj;
+}
+
 export async function updateSettings(settings: Partial<SiteSettings>) {
   const docRef = doc(db, 'settings', 'site');
   try {
     const dataToSave = { ...settings };
     delete dataToSave.id;
-    await updateDoc(docRef, dataToSave as any);
+    const cleanedData = removeUndefinedFields(dataToSave);
+    await setDoc(docRef, cleanedData, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'settings/site');
   }
@@ -330,5 +348,40 @@ export async function deleteOpenTab(id: string) {
     await deleteDoc(doc(db, 'pos_opentabs', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `pos_opentabs/${id}`);
+  }
+}
+
+// Delete POS Order
+export async function deletePOSOrder(id: string) {
+  try {
+    await deleteDoc(doc(db, 'pos_orders', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `pos_orders/${id}`);
+  }
+}
+
+// Clear all Client/Online Orders
+export async function clearAllOrders() {
+  try {
+    const q = query(collection(db, 'orders'));
+    const snapshot = await getDocs(q);
+    for (const docSnap of snapshot.docs) {
+      await deleteDoc(doc(db, 'orders', docSnap.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'orders/*');
+  }
+}
+
+// Clear all POS Orders
+export async function clearAllPOSOrders() {
+  try {
+    const q = query(collection(db, 'pos_orders'));
+    const snapshot = await getDocs(q);
+    for (const docSnap of snapshot.docs) {
+      await deleteDoc(doc(db, 'pos_orders', docSnap.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'pos_orders/*');
   }
 }

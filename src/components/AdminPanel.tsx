@@ -20,7 +20,8 @@ import {
 import { 
   updateSettings, saveCategory, deleteCategory, saveProduct, 
   deleteProduct, saveBanner, deleteBanner, savePromotion, 
-  deletePromotion, updateOrderStatus, deleteOrder 
+  deletePromotion, updateOrderStatus, deleteOrder,
+  clearAllOrders, clearAllPOSOrders
 } from '../lib/db-service';
 import POSModule from './POSModule';
 
@@ -94,6 +95,8 @@ export default function AdminPanel({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showEmployeePassInAdmin, setShowEmployeePassInAdmin] = useState(false);
 
   // Active tab
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
@@ -113,8 +116,12 @@ export default function AdminPanel({
 
   useEffect(() => {
     const savedAdmin = localStorage.getItem('elreydelossnacks_admin_logged');
+    const savedEmployee = localStorage.getItem('elreydelossnacks_employee_logged');
     if (savedAdmin === 'true') {
-      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin' });
+      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin', role: 'admin' });
+    } else if (savedEmployee === 'true') {
+      setUser({ email: 'empleado@elreydelossnacks.com', uid: 'alitas-employee', role: 'employee' });
+      setActiveTab('pos');
     }
   }, []);
 
@@ -124,6 +131,12 @@ export default function AdminPanel({
     }
   }, [settings]);
 
+  useEffect(() => {
+    if (user?.role === 'employee' && activeTab !== 'pos') {
+      setActiveTab('pos');
+    }
+  }, [user, activeTab]);
+
   if (!isOpen) return null;
 
   // Smart Sign In & Auto Setup Handler
@@ -132,12 +145,19 @@ export default function AdminPanel({
     setAuthError('');
     
     const inputUser = email.trim().toLowerCase();
-    const inputPassword = password.trim().toLowerCase();
+    const inputPassword = password.trim();
     const isAlitas = inputUser === 'alitas' || inputUser === 'alitas@elreydelossnacks.com';
     
-    if (isAlitas && inputPassword === 'alitas245') {
+    const empUser = (settings?.employeeUsername || 'empleado').trim().toLowerCase();
+    const empPass = (settings?.employeePassword || 'empleado123').trim();
+    
+    if (isAlitas && inputPassword.toLowerCase() === 'alitas245') {
       localStorage.setItem('elreydelossnacks_admin_logged', 'true');
-      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin' });
+      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin', role: 'admin' });
+    } else if (inputUser === empUser && inputPassword === empPass) {
+      localStorage.setItem('elreydelossnacks_employee_logged', 'true');
+      setUser({ email: 'empleado@elreydelossnacks.com', uid: 'alitas-employee', role: 'employee' });
+      setActiveTab('pos');
     } else {
       setAuthError('Usuario o contraseña incorrectos.');
     }
@@ -145,6 +165,7 @@ export default function AdminPanel({
 
   const handleLogout = async () => {
     localStorage.removeItem('elreydelossnacks_admin_logged');
+    localStorage.removeItem('elreydelossnacks_employee_logged');
     setUser(null);
   };
 
@@ -156,6 +177,18 @@ export default function AdminPanel({
       alert('Configuración guardada exitosamente');
     } catch (err: any) {
       alert('Error guardando configuración: ' + err.message);
+    }
+  };
+
+  // Handler to clean up all online orders
+  const handleClearAllOrders = async () => {
+    if (window.confirm('⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODOS los pedidos online? Esta acción borrará todo el historial y no se puede deshacer.')) {
+      try {
+        await clearAllOrders();
+        alert('Todos los pedidos online han sido eliminados correctamente de la base de datos.');
+      } catch (err: any) {
+        alert('Error al borrar los pedidos: ' + err.message);
+      }
     }
   };
 
@@ -340,9 +373,11 @@ export default function AdminPanel({
                 <Lock className="text-brand-primary" size={24} />
               </div>
               <h2 className="text-2xl sm:text-3xl font-display font-black text-white">
-                PANEL <span className="text-brand-primary">ADMIN</span>
+                SISTEMA <span className="text-brand-primary font-bold">CONTROL</span>
               </h2>
-              <p className="text-xs text-gray-400 mt-1">Acceso seguro al sistema de administración</p>
+              <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                Ingresa tus credenciales de Administrador o de Personal (TPV) para acceder al sistema.
+              </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-5">
@@ -360,14 +395,23 @@ export default function AdminPanel({
 
               <div>
                 <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase">Contraseña</label>
-                <input 
-                  type="password" 
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
-                />
+                <div className="relative">
+                  <input 
+                    type={showPassword ? "text" : "password"} 
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl pl-4 pr-12 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors cursor-pointer p-1"
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
 
               {authError && (
@@ -527,23 +571,43 @@ export default function AdminPanel({
 
             {/* Selector de pestañas para móviles */}
             {activeTab !== 'pos' && (
-              <div className="p-4 bg-brand-card border-b border-white/5 md:hidden">
-                <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
-                  Seleccionar Sección:
-                </label>
-                <select
-                  value={activeTab}
-                  onChange={(e) => setActiveTab(e.target.value as AdminTab)}
-                  className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary font-bold uppercase tracking-wide cursor-pointer"
+              <div className="bg-brand-card border-b border-white/10 md:hidden p-4 space-y-3.5">
+                {/* Botón de Acceso Principal y Destacado al Punto de Venta */}
+                <button
+                  onClick={() => setActiveTab('pos')}
+                  className="w-full bg-brand-primary hover:brightness-110 active:scale-95 text-brand-dark font-black py-3.5 px-4 rounded-2xl text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-brand-primary/10 transition-all cursor-pointer"
                 >
-                  <option value="pos">💵 Punto de Venta (POS)</option>
-                  <option value="orders">🛒 Pedidos Online</option>
-                  <option value="products">🍔 Productos</option>
-                  <option value="categories">📁 Categorías</option>
-                  <option value="banners">🖼️ Banners</option>
-                  <option value="colors">🎨 Colores & Logos</option>
-                  <option value="business">📍 Datos del Negocio</option>
-                </select>
+                  <DollarSign size={18} />
+                  <span>ENTRAR AL PUNTO DE VENTA (TPV MÓVIL)</span>
+                </button>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1.5">
+                    Otras Secciones del Negocio:
+                  </label>
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
+                    {[
+                      { id: 'orders', label: '🛒 Pedidos', tab: 'orders' },
+                      { id: 'products', label: '🍔 Productos', tab: 'products' },
+                      { id: 'categories', label: '📁 Categorías', tab: 'categories' },
+                      { id: 'banners', label: '🖼️ Banners', tab: 'banners' },
+                      { id: 'colors', label: '🎨 Colores & Logos', tab: 'colors' },
+                      { id: 'business', label: '📍 Datos Negocio', tab: 'business' },
+                    ].map((sec) => (
+                      <button
+                        key={sec.id}
+                        onClick={() => setActiveTab(sec.tab as AdminTab)}
+                        className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all border cursor-pointer select-none ${
+                          activeTab === sec.tab
+                            ? 'bg-brand-primary text-brand-dark border-brand-primary shadow-sm'
+                            : 'bg-brand-dark/40 text-gray-400 border-white/5 hover:text-white'
+                        }`}
+                      >
+                        <span>{sec.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -559,6 +623,8 @@ export default function AdminPanel({
                   deleteProduct={deleteProduct}
                   onBackToAdmin={() => setActiveTab('products')}
                   settings={settings}
+                  userRole={user?.role}
+                  onLogout={handleLogout}
                 />
               )}
 
@@ -566,7 +632,17 @@ export default function AdminPanel({
               {activeTab === 'orders' && (
                 <div className="space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <h2 className="text-xl font-bold text-white">Todos los Pedidos</h2>
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-xl font-bold text-white">Todos los Pedidos</h2>
+                      {orders.length > 0 && (
+                        <button
+                          onClick={handleClearAllOrders}
+                          className="bg-red-500/15 text-red-400 hover:bg-red-500 hover:text-white px-3 py-1.5 rounded-lg text-[10px] uppercase font-bold tracking-wider transition flex items-center gap-1 cursor-pointer border border-red-500/20"
+                        >
+                          <Trash2 size={12} /> Borrar Todo
+                        </button>
+                      )}
+                    </div>
                     <div className="flex gap-2 flex-wrap">
                       {['todos', 'nuevo', 'recibido', 'preparando', 'en_camino', 'entregado', 'cancelado'].map(st => (
                         <button
@@ -963,6 +1039,168 @@ export default function AdminPanel({
                     </div>
                   </div>
 
+                  {/* Employee Credentials Section */}
+                  <div className="border-t border-white/5 pt-8">
+                    <div className="flex items-center gap-2 mb-4">
+                      <span className="text-lg">👥</span>
+                      <h3 className="text-white font-bold">Credenciales del Personal / Empleados (TPV Móvil)</h3>
+                    </div>
+                    <p className="text-xs text-gray-400 mb-6">
+                      Configura el usuario y contraseña que utilizará tu personal para ingresar directamente al Punto de Venta (TPV) desde sus teléfonos celulares u otros dispositivos. Por seguridad, no tendrán acceso al panel de administración.
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Usuario del Empleado</label>
+                        <input 
+                          type="text"
+                          value={localSettings.employeeUsername || ''}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            employeeUsername: e.target.value
+                          })}
+                          placeholder="Ej: empleado"
+                          className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Contraseña del Empleado</label>
+                        <div className="relative">
+                          <input 
+                            type={showEmployeePassInAdmin ? "text" : "password"}
+                            value={localSettings.employeePassword || ''}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              employeePassword: e.target.value
+                            })}
+                            placeholder="Ej: empleado123"
+                            className="w-full bg-brand-dark border border-white/10 rounded-xl pl-4 pr-12 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowEmployeePassInAdmin(!showEmployeePassInAdmin)}
+                            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors cursor-pointer p-1"
+                            title={showEmployeePassInAdmin ? "Ocultar Contraseña" : "Ver Contraseña"}
+                          >
+                            {showEmployeePassInAdmin ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex justify-end">
+                      <button 
+                        type="button"
+                        onClick={handleSaveSettings}
+                        className="bg-brand-primary/10 border border-brand-primary/30 hover:bg-brand-primary hover:text-brand-dark px-5 py-2.5 rounded-xl text-brand-primary text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                        title="Guardar Credenciales del Personal"
+                      >
+                        <Save size={14} /> Guardar Credenciales de Personal
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Table Management Section */}
+                  <div className="border-t border-white/5 pt-8">
+                    <div className="flex items-center gap-2 mb-4">
+                      <span className="text-lg">🪑</span>
+                      <h3 className="text-white font-bold">Mesas del Punto de Venta (TPV)</h3>
+                    </div>
+                    <p className="text-xs text-gray-400 mb-4">
+                      Administra las mesas disponibles para el consumo en el local. Se sincronizarán automáticamente con el Punto de Venta.
+                    </p>
+
+                    <div className="space-y-4">
+                      {/* Active Tables List */}
+                      <div className="flex flex-wrap gap-2">
+                        {(localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6']).map((mesaName, idx) => (
+                          <div 
+                            key={idx}
+                            className="bg-brand-dark/40 border border-white/10 px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-bold text-gray-300"
+                          >
+                            <span>{mesaName}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const activeTables = localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'];
+                                const updatedTables = activeTables.filter((_, i) => i !== idx);
+                                setLocalSettings({
+                                  ...localSettings,
+                                  tables: updatedTables
+                                });
+                              }}
+                              className="text-red-400 hover:text-red-500 transition-colors p-0.5 cursor-pointer flex items-center justify-center"
+                              title="Eliminar Mesa"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Add Table Controls */}
+                      <div className="flex gap-2 max-w-sm">
+                        <input 
+                          type="text"
+                          id="new-table-input"
+                          placeholder="Nombre de la nueva mesa (Ej: Mesa 7)..."
+                          className="flex-grow bg-brand-dark border border-white/10 rounded-xl px-4 py-2 text-xs text-white focus:outline-none"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const input = e.currentTarget;
+                              const val = input.value.trim();
+                              if (!val) return;
+                              const activeTables = localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'];
+                              if (activeTables.includes(val)) {
+                                alert('Esta mesa ya existe.');
+                                return;
+                              }
+                              setLocalSettings({
+                                ...localSettings,
+                                tables: [...activeTables, val]
+                              });
+                              input.value = '';
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const input = document.getElementById('new-table-input') as HTMLInputElement | null;
+                            const val = input?.value.trim();
+                            if (!val) return;
+                            const activeTables = localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'];
+                            if (activeTables.includes(val)) {
+                              alert('Esta mesa ya existe.');
+                              return;
+                            }
+                            setLocalSettings({
+                              ...localSettings,
+                              tables: [...activeTables, val]
+                            });
+                            if (input) input.value = '';
+                          }}
+                          className="bg-brand-primary text-brand-dark font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider transition hover:brightness-110 cursor-pointer whitespace-nowrap"
+                        >
+                          ➕ Añadir Mesa
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-5 flex justify-end">
+                      <button 
+                        type="button"
+                        onClick={handleSaveSettings}
+                        className="bg-brand-primary/10 border border-brand-primary/30 hover:bg-brand-primary hover:text-brand-dark px-5 py-2.5 rounded-xl text-brand-primary text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                        title="Guardar Configuración de Mesas"
+                      >
+                        <Save size={14} /> Guardar Mesas de Consumo
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="pt-4 flex justify-end">
                     <button 
                       onClick={handleSaveSettings}
@@ -984,9 +1222,23 @@ export default function AdminPanel({
                     </span>
                   </div>
                   
-                  <p className="text-xs text-gray-400 leading-relaxed bg-white/5 border border-white/5 p-4 rounded-xl">
-                    ⚠️ <strong>Nota:</strong> Los datos del negocio son administrados centralizadamente y no se pueden cambiar desde este panel para asegurar la consistencia del servicio de marketing y entrega.
-                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <p className="text-xs text-gray-400 leading-relaxed bg-white/5 border border-white/5 p-4 rounded-xl flex items-center">
+                      <span>⚠️ <strong>Nota:</strong> Los datos del negocio son administrados de forma segura para mantener la consistencia del servicio de marketing y entrega online.</span>
+                    </p>
+                    <div className="bg-brand-primary/5 border border-brand-primary/20 p-4 rounded-xl flex flex-col justify-between gap-3">
+                      <div>
+                        <h4 className="text-xs font-bold text-brand-primary uppercase tracking-wider">🔑 Acceso y Contraseñas de Personal</h4>
+                        <p className="text-[11px] text-gray-300 mt-1 leading-relaxed">Configura y edita libremente el usuario, la contraseña del personal (TPV Móvil) y la cantidad de mesas de consumo.</p>
+                      </div>
+                      <button 
+                        onClick={() => setActiveTab('colors')}
+                        className="self-start text-[11px] font-bold bg-brand-primary text-brand-dark px-3 py-1.5 rounded-lg transition hover:brightness-110 cursor-pointer flex items-center gap-1"
+                      >
+                        Ir a Configurar Accesos ➜
+                      </button>
+                    </div>
+                  </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
@@ -1171,17 +1423,12 @@ export default function AdminPanel({
             </div>
 
             {/* Footer Status Bar */}
-            <footer className="h-10 border-t border-white/10 px-4 sm:px-8 flex items-center justify-between text-[9px] sm:text-[10px] text-gray-500 font-mono bg-brand-dark/50 flex-shrink-0">
-              <div className="flex gap-4 sm:gap-6">
-                <span>NODE_SERVER: v20.10.0</span>
-                <span className="hidden sm:inline">LATENCY: 24ms</span>
-                <span>SSL: SECURE_AES256</span>
+            <footer className="h-10 border-t border-white/10 px-4 sm:px-8 flex items-center justify-between text-[10px] text-gray-500 bg-brand-dark/50 flex-shrink-0">
+              <div>
+                <span>El Rey de los Snacks © {new Date().getFullYear()}</span>
               </div>
               <div className="flex gap-4">
-                <span className="text-green-500 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" /> LIVE MODE
-                </span>
-                <span className="hidden sm:inline">VERSION 4.2.1-ENTERPRISE</span>
+                <span className="text-brand-primary font-bold">Panel de Control</span>
               </div>
             </footer>
           </main>
@@ -1225,50 +1472,83 @@ export default function AdminPanel({
                     <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Precio Base</label>
                     <input type="number" required value={editingProduct.price} onChange={(e) => setEditingProduct({ ...editingProduct, price: parseFloat(e.target.value) || 0 })} className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-white" />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-1">Imagen Principal</label>
-                    <div className="space-y-2">
-                      <input 
-                        type="text" 
-                        required 
-                        placeholder="Pegar URL de la imagen..."
-                        value={editingProduct.img} 
-                        onChange={(e) => setEditingProduct({ ...editingProduct, img: e.target.value })} 
-                        className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2 text-xs text-white" 
-                      />
-                      <div className="flex items-center gap-2">
-                        <label className="flex-grow flex items-center justify-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer select-none">
-                          <span>📁 Subir imagen local</span>
-                          <input 
-                            type="file" 
-                            accept="image/*" 
-                            className="hidden" 
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                try {
-                                  const compressedBase64 = await compressImage(file);
-                                  setEditingProduct({ ...editingProduct, img: compressedBase64 });
-                                } catch (err) {
-                                  console.error('Error compressing image, falling back:', err);
-                                  const reader = new FileReader();
-                                  reader.onloadend = () => {
-                                    if (typeof reader.result === 'string') {
-                                      setEditingProduct({ ...editingProduct, img: reader.result });
-                                    }
-                                  };
-                                  reader.readAsDataURL(file);
-                                }
+                  
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Imagen del Producto</label>
+                    <div 
+                      className={`relative border-2 border-dashed rounded-2xl p-6 transition flex flex-col items-center justify-center text-center cursor-pointer ${
+                        editingProduct.img 
+                          ? 'border-brand-primary/40 bg-brand-primary/5' 
+                          : 'border-white/10 hover:border-brand-primary bg-brand-dark/40'
+                      }`}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={async (e) => {
+                        e.preventDefault();
+                        const file = e.dataTransfer.files?.[0];
+                        if (file && file.type.startsWith('image/')) {
+                          try {
+                            const compressedBase64 = await compressImage(file);
+                            setEditingProduct({ ...editingProduct, img: compressedBase64 });
+                          } catch (err) {
+                            const reader = new FileReader();
+                            reader.onloadend = () => {
+                              if (typeof reader.result === 'string') {
+                                setEditingProduct({ ...editingProduct, img: reader.result });
                               }
-                            }} 
-                          />
-                        </label>
-                        {editingProduct.img && editingProduct.img.startsWith('data:') && (
-                          <span className="text-[10px] text-green-400 bg-green-500/10 px-2.5 py-1.5 rounded-lg border border-green-500/20 font-mono">
-                            ¡Imagen cargada!
-                          </span>
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }
+                      }}
+                    >
+                      <input 
+                        type="file" 
+                        id="product-image-upload"
+                        accept="image/*" 
+                        className="hidden" 
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            try {
+                              const compressedBase64 = await compressImage(file);
+                              setEditingProduct({ ...editingProduct, img: compressedBase64 });
+                            } catch (err) {
+                              const reader = new FileReader();
+                              reader.onloadend = () => {
+                                if (typeof reader.result === 'string') {
+                                  setEditingProduct({ ...editingProduct, img: reader.result });
+                                }
+                              };
+                              reader.readAsDataURL(file);
+                            }
+                          }
+                        }} 
+                      />
+                      
+                      <label htmlFor="product-image-upload" className="w-full h-full flex flex-col items-center justify-center cursor-pointer">
+                        {editingProduct.img ? (
+                          <div className="space-y-3">
+                            <img 
+                              src={editingProduct.img} 
+                              alt="Product Preview" 
+                              className="mx-auto h-28 w-28 object-cover rounded-xl border border-white/10 shadow-lg" 
+                              referrerPolicy="no-referrer"
+                            />
+                            <div>
+                              <p className="text-xs font-bold text-white">¡Imagen Cargada Exitosamente!</p>
+                              <p className="text-[10px] text-gray-400 mt-1">Haz clic o arrastra un nuevo archivo para cambiarla</p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2 py-4">
+                            <ImageIcon size={36} className="mx-auto text-brand-primary animate-pulse" />
+                            <div>
+                              <p className="text-xs font-bold text-white">Arrastra tu imagen aquí o <span className="text-brand-primary underline">haz clic para buscar</span></p>
+                              <p className="text-[10px] text-gray-500 mt-1">Formatos recomendados: PNG, JPG (Se guarda directamente sin enlaces)</p>
+                            </div>
+                          </div>
                         )}
-                      </div>
+                      </label>
                     </div>
                   </div>
                 </div>
