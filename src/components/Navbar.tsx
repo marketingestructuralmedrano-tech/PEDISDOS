@@ -49,28 +49,30 @@ export default function Navbar({
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center space-x-3 sm:space-x-5">
-            {/* Admin trigger */}
+          <div className="flex items-center space-x-3 sm:space-x-4">
+            {/* System / Admin Button */}
             <button
               id="btn-nav-admin"
               onClick={onOpenAdmin}
-              className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 border border-white/10 hover:bg-brand-primary/20 hover:border-brand-primary transition group cursor-pointer"
-              title="Panel de Administración"
+              className="relative px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/5 hover:bg-brand-primary/20 border border-white/10 hover:border-brand-primary/40 text-gray-300 hover:text-white transition flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              title="Panel de Administración y Sistema POS"
             >
-              <Settings size={16} className="text-gray-400 group-hover:text-brand-primary transition-transform group-hover:rotate-45" />
+              <Settings size={16} className="text-brand-primary" />
+              <span className="hidden md:inline">Acceso Sistema</span>
             </button>
 
             {/* Audio Toggle */}
             <button 
               id="btn-nav-audio"
               onClick={onToggleAudio} 
-              className="relative w-10 h-10 flex items-center justify-center rounded-full bg-white/5 border border-white/10 hover:bg-brand-primary/20 hover:border-brand-primary transition group cursor-pointer"
+              className="relative w-11 h-11 flex items-center justify-center rounded-full bg-white/5 border border-white/10 hover:bg-brand-primary/20 hover:border-brand-primary active:scale-95 transition group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-brand-dark"
+              title={isMuted ? "Activar audio" : "Silenciar audio"}
             >
               {isMuted ? (
-                <VolumeX size={16} className="text-gray-500 transition-transform group-hover:scale-110" />
+                <VolumeX size={18} className="text-gray-500 transition-transform group-hover:scale-110" />
               ) : (
                 <>
-                  <Volume2 size={16} className="text-brand-primary transition-transform group-hover:scale-110" />
+                  <Volume2 size={18} className="text-brand-primary transition-transform group-hover:scale-110" />
                   <span className="absolute -inset-1 rounded-full border border-brand-primary/50 animate-ping opacity-50 pointer-events-none" />
                 </>
               )}
@@ -80,7 +82,8 @@ export default function Navbar({
             <button 
               id="btn-nav-cart"
               onClick={onOpenCart} 
-              className="relative w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full btn-premium shadow-lg hover:shadow-brand-primary/50 transition transform hover:-translate-y-1 cursor-pointer"
+              className="relative w-11 h-11 sm:w-12 sm:h-12 flex items-center justify-center rounded-full btn-premium shadow-lg hover:shadow-brand-primary/50 active:scale-95 transition transform hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-brand-dark"
+              title="Ver carrito de compra"
             >
               <ShoppingBag size={18} className="text-white" />
               

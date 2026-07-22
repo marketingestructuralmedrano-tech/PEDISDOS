@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, MapPin, Store, Bike, Send, CreditCard, Landmark, Banknote } from 'lucide-react';
+import { ArrowLeft, MapPin, Store, Bike, Send, CreditCard, Landmark, Banknote, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Order, OrderItem } from '../types';
 
@@ -17,7 +17,7 @@ interface CheckoutModalProps {
     address: string;
     paymentMethod: 'efectivo' | 'transferencia' | 'tarjeta';
     cashAmount?: number;
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export default function CheckoutModal({
@@ -35,23 +35,30 @@ export default function CheckoutModal({
   const [address, setAddress] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'transferencia' | 'tarjeta'>('efectivo');
   const [cashAmount, setCashAmount] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const totalProducts = cartItems.reduce((sum, item) => sum + item.totalPrice, 0);
   const totalPayable = totalProducts + (deliveryType === 'domicilio' ? costoEnvio : 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!name.trim() || !phone.trim()) return;
     if (deliveryType === 'domicilio' && !address.trim()) return;
 
-    onSubmitOrder({
-      name: name.trim(),
-      phone: phone.trim(),
-      deliveryType,
-      address: deliveryType === 'domicilio' ? address.trim() : '',
-      paymentMethod,
-      cashAmount: paymentMethod === 'efectivo' && cashAmount ? parseFloat(cashAmount) : undefined
-    });
+    try {
+      setIsSubmitting(true);
+      await onSubmitOrder({
+        name: name.trim(),
+        phone: phone.trim(),
+        deliveryType,
+        address: deliveryType === 'domicilio' ? address.trim() : '',
+        paymentMethod,
+        cashAmount: paymentMethod === 'efectivo' && cashAmount ? parseFloat(cashAmount) : undefined
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -257,9 +264,18 @@ export default function CheckoutModal({
                 {/* Send Button */}
                 <button 
                   type="submit" 
-                  className="w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-black py-4 sm:py-5 rounded-xl sm:rounded-2xl transition active:scale-95 shadow-[0_10px_30px_rgba(16,185,129,0.3)] flex justify-center items-center text-base sm:text-lg uppercase tracking-wide group cursor-pointer"
+                  disabled={isSubmitting}
+                  className="w-full bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-black py-4 sm:py-5 rounded-xl sm:rounded-2xl transition active:scale-95 shadow-[0_10px_30px_rgba(16,185,129,0.3)] flex justify-center items-center text-base sm:text-lg uppercase tracking-wide group cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <Send size={18} className="mr-2 sm:mr-3 group-hover:scale-110 transition-transform" /> Enviar Pedido
+                  {isSubmitting ? (
+                    <>
+                      <RefreshCw size={18} className="mr-2 sm:mr-3 animate-spin" /> Procesando Pedido...
+                    </>
+                  ) : (
+                    <>
+                      <Send size={18} className="mr-2 sm:mr-3 group-hover:scale-110 transition-transform" /> Enviar Pedido
+                    </>
+                  )}
                 </button>
               </form>
             </div>

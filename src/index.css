@@ -56,6 +56,23 @@ body {
   overflow-x: hidden;
 }
 
+/* Global Button Interactive States & Focus Accessibility */
+button, input[type="submit"], input[type="button"] {
+  touch-action: manipulation;
+}
+
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--brand-primary, #F27D26);
+  outline-offset: 2px;
+}
+
+button:disabled, .btn-disabled {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+  pointer-events: none !important;
+  filter: grayscale(60%);
+}
+
 /* Custom Scrollbar Premium */
 @media (min-width: 768px) {
   ::-webkit-scrollbar {
@@ -113,10 +130,12 @@ body {
 
 .btn-premium {
   background: linear-gradient(135deg, var(--brand-primary, #F27D26) 0%, #b45309 100%);
+  border-bottom: 4px solid #78350f;
+  box-shadow: 0 6px 12px -2px rgba(0, 0, 0, 0.4), 0 3px 6px -3px rgba(0, 0, 0, 0.2);
+  transition: all 0.1s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
   z-index: 1;
   overflow: hidden;
-  transition: all 0.3s ease;
 }
 
 .btn-premium::before {
@@ -132,11 +151,17 @@ body {
   opacity: 0;
 }
 
+.btn-premium:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+  box-shadow: 0 3px 6px -2px rgba(0, 0, 0, 0.4);
+}
+
 @media (hover: hover) {
   .btn-premium:hover::before {
     opacity: 1;
   }
   .btn-premium:hover {
-    box-shadow: 0 10px 25px var(--brand-border-glow, rgba(242, 125, 38, 0.4));
+    box-shadow: 0 12px 25px var(--brand-border-glow, rgba(242, 125, 38, 0.4));
   }
 }

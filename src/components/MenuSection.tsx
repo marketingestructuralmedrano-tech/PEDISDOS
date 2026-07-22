@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, X, Check, Minus } from 'lucide-react';
+import { Plus, X, Check, Minus, Search, Sparkles, Flame, Tag, ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Category, Product, ProductVariant, ProductExtra } from '../types';
 import { getFoodFallbackImage } from '../utils/imageHelper';
@@ -24,22 +24,45 @@ export default function MenuSection({
   const setCurrentCategory = onCategoryChange !== undefined ? onCategoryChange : setLocalCategory;
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   
+  // Search and Tag filters
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeTag, setActiveTag] = useState<'mas_vendido' | 'nuevo' | 'promocion' | null>(null);
+
   // Modal states
   const [activeVariant, setActiveVariant] = useState<number>(0);
   const [selectedExtras, setSelectedExtras] = useState<ProductExtra[]>([]);
   const [qty, setQty] = useState<number>(1);
+  const [activeImageIndex, setActiveImageIndex] = useState<number>(0);
 
   // Active categories list (only active ones)
   const activeCategories = categories.filter(c => c.active);
   const categoriesList = ['Todos', ...activeCategories.map(c => c.name)];
 
-  // Filter products by category and active status
+  // Filter products by category, active status, search query, and tags
   const filteredProducts = products.filter(p => {
+    // Exclude hidden products
     if (p.status === 'oculto') return false;
-    if (currentCategory === 'Todos') return true;
-    
-    const cat = categories.find(c => c.name === currentCategory);
-    return cat ? p.categoryId === cat.id : true;
+
+    // Filter by Category
+    if (currentCategory !== 'Todos') {
+      const cat = categories.find(c => c.name === currentCategory);
+      if (!cat || p.categoryId !== cat.id) return false;
+    }
+
+    // Filter by Search Query
+    if (searchQuery.trim() !== '') {
+      const query = searchQuery.toLowerCase().trim();
+      const nameMatch = p.name?.toLowerCase().includes(query);
+      const descMatch = p.desc?.toLowerCase().includes(query);
+      if (!nameMatch && !descMatch) return false;
+    }
+
+    // Filter by Quick Tags
+    if (activeTag) {
+      if (!p.tags || !p.tags.includes(activeTag)) return false;
+    }
+
+    return true;
   });
 
   const openModal = (product: Product) => {
@@ -47,6 +70,7 @@ export default function MenuSection({
     setActiveVariant(0);
     setSelectedExtras([]);
     setQty(1);
+    setActiveImageIndex(0);
   };
 
   const closeModal = () => {
@@ -87,9 +111,31 @@ export default function MenuSection({
   return (
     <section id="menu-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 mb-20 -mt-5 sm:-mt-10">
       
-      {/* Category selector */}
-      <div className="sticky top-[60px] sm:top-20 z-30 py-3 sm:py-4 mb-6 sm:mb-8 -mx-4 px-4 sm:mx-0 sm:px-0 backdrop-blur-xl bg-brand-dark/80 border-b border-white/5 shadow-lg shadow-black/20">
-        <div className="flex overflow-x-auto no-scrollbar gap-2 sm:gap-3 pb-2 snap-x snap-mandatory touch-pan-x">
+      {/* Category selector & Search bar & Tags chips (all within sticky container) */}
+      <div className="sticky top-[60px] sm:top-20 z-30 py-3 sm:py-4 mb-6 sm:mb-8 -mx-4 px-4 sm:mx-0 sm:px-0 backdrop-blur-xl bg-brand-dark/80 border-b border-white/5 shadow-lg shadow-black/20 flex flex-col gap-3 sm:gap-4 rounded-b-2xl sm:rounded-none">
+        
+        {/* Buscador de productos */}
+        <div className="relative w-full max-w-lg">
+          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="text"
+            placeholder="¿Qué se te antoja hoy? Buscar..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full bg-white/5 border border-white/10 rounded-full pl-11 pr-10 py-2.5 text-xs sm:text-sm text-white placeholder-gray-400 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary/30 transition-all font-sans"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white p-1 rounded-full hover:bg-white/10 transition cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        {/* Categorías horizontal scroller */}
+        <div className="flex overflow-x-auto no-scrollbar gap-2 sm:gap-3 pb-1 snap-x snap-mandatory touch-pan-x">
           {categoriesList.map((cat, index) => {
             const isSelected = cat === currentCategory;
             return (
@@ -107,99 +153,148 @@ export default function MenuSection({
             );
           })}
         </div>
+
+        {/* Filtros rápidos por etiqueta */}
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'mas_vendido', label: '🔥 Más vendidos' },
+            { id: 'nuevo', label: '✨ Nuevos' },
+            { id: 'promocion', label: '🏷️ Promociones' }
+          ].map((chip) => {
+            const isSelected = activeTag === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setActiveTag(activeTag === chip.id ? null : (chip.id as any))}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-brand-primary text-brand-dark border-brand-primary font-black shadow-[0_2px_10px_rgba(245,158,11,0.3)]'
+                    : 'bg-white/5 text-gray-400 border-white/10 hover:border-white/20 hover:text-white'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Products Grid */}
-      <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6 md:gap-8">
-        <AnimatePresence mode="popLayout">
-          {filteredProducts.map((product, index) => {
-            const displayPrice = product.price > 0 ? product.price : (product.variants?.[0]?.price || 0);
-            const priceText = product.variants && product.variants.length > 0 ? `Desde $${displayPrice}` : `$${displayPrice}`;
-            
-            // Find Category Info
-            const catInfo = categories.find(c => c.id === product.categoryId);
+      {filteredProducts.length > 0 ? (
+        <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-6 md:gap-8">
+          <AnimatePresence mode="popLayout">
+            {filteredProducts.map((product, index) => {
+              const displayPrice = product.price > 0 ? product.price : (product.variants?.[0]?.price || 0);
+              const priceText = product.variants && product.variants.length > 0 ? `Desde $${displayPrice}` : `$${displayPrice}`;
+              
+              // Find Category Info
+              const catInfo = categories.find(c => c.id === product.categoryId);
 
-            return (
-              <motion.div
-                key={product.id}
-                layout
-                initial={{ opacity: 0, scale: 0.9, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.9, y: 15 }}
-                transition={{ duration: 0.35 }}
-                onClick={() => openModal(product)}
-                className="glass-card rounded-2xl sm:rounded-[2rem] overflow-hidden flex flex-col group cursor-pointer w-full h-full relative"
-              >
-              {/* Image Section */}
-              <div className="h-48 sm:h-56 overflow-hidden relative flex-shrink-0 bg-white/5">
-                <div className="absolute inset-0 bg-brand-dark/20 group-hover:bg-transparent transition duration-500 z-10" />
-                <img 
-                  src={product.img || getFoodFallbackImage(product.name, product.categoryId)} 
-                  alt={product.name} 
-                  className="w-full h-full object-cover transition duration-700 transform group-hover:scale-110"
-                  onError={(e) => {
-                    e.currentTarget.onerror = null; // Prevent infinite loops
-                    e.currentTarget.src = getFoodFallbackImage(product.name, product.categoryId);
-                  }}
-                />
-                
-                {/* Category Badge */}
-                {catInfo && (
-                  <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 bg-black/60 backdrop-blur-md text-[8px] sm:text-[10px] uppercase font-black tracking-widest px-2 py-1 sm:px-3 sm:py-1.5 rounded-full border border-white/10 text-white shadow-lg">
-                    {catInfo.name}
-                  </div>
-                )}
-
-                {/* State/Tags badges */}
-                {product.tags && product.tags.length > 0 && (
-                  <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col gap-1">
-                    {product.tags.map((tag, tIdx) => {
-                      if (tag === 'disponible' || tag === 'agotado') return null;
-                      const label = tag === 'mas_vendido' ? 'MÁS VENDIDO' : tag.toUpperCase();
-                      return (
-                        <span key={tIdx} className="bg-brand-primary text-brand-dark font-black text-[7px] sm:text-[9px] px-2 py-0.5 rounded-md shadow-md tracking-wider">
-                          {label}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Text Info */}
-              <div className="p-4 sm:p-6 flex flex-col flex-grow relative">
-                {/* Float Add Button */}
-                <div className="absolute -top-5 right-4 sm:-top-6 sm:right-6 z-20">
-                  <div className="bg-brand-primary text-brand-dark rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center transition-transform duration-300 transform group-hover:scale-110 group-hover:rotate-90 shadow-[0_10px_20px_rgba(245,158,11,0.4)]">
-                    <Plus size={20} className="stroke-[3]" />
-                  </div>
-                </div>
-
-                <h3 className="font-display font-black text-xl sm:text-2xl mb-1.5 sm:mb-2 text-white group-hover:text-brand-primary transition-colors leading-tight pr-8 sm:pr-10 break-words">
-                  {product.name}
-                </h3>
-                
-                <p className="text-gray-400 text-xs sm:text-sm mb-4 sm:mb-6 flex-grow line-clamp-2 leading-relaxed">
-                  {product.desc}
-                </p>
-
-                <div className="mt-auto pt-3 sm:pt-4 border-t border-white/5 flex items-center justify-between">
-                  <span className="text-base sm:text-xl font-bold text-white bg-white/5 px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl border border-white/5 inline-block">
-                    {priceText}
-                  </span>
+              return (
+                <motion.div
+                  key={product.id}
+                  layout
+                  initial={{ opacity: 0, scale: 0.9, y: 15 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.9, y: 15 }}
+                  transition={{ duration: 0.35 }}
+                  onClick={() => openModal(product)}
+                  className="glass-card rounded-2xl sm:rounded-[2rem] overflow-hidden flex flex-col group cursor-pointer w-full h-full relative"
+                >
+                {/* Image Section */}
+                <div className="h-48 sm:h-56 overflow-hidden relative flex-shrink-0 bg-white/5">
+                  <div className="absolute inset-0 bg-brand-dark/20 group-hover:bg-transparent transition duration-500 z-10" />
+                  <img 
+                    src={product.img || getFoodFallbackImage(product.name, product.categoryId)} 
+                    alt={product.name} 
+                    className="w-full h-full object-cover transition duration-700 transform group-hover:scale-110"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null; // Prevent infinite loops
+                      e.currentTarget.src = getFoodFallbackImage(product.name, product.categoryId);
+                    }}
+                  />
                   
-                  {product.status === 'agotado' && (
-                    <span className="text-[10px] sm:text-xs font-bold text-red-500 bg-red-500/10 px-2 py-1 rounded-lg border border-red-500/20">
-                      AGOTADO
-                    </span>
+                  {/* Category Badge */}
+                  {catInfo && (
+                    <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 bg-black/60 backdrop-blur-md text-[8px] sm:text-[10px] uppercase font-black tracking-widest px-2 py-1 sm:px-3 sm:py-1.5 rounded-full border border-white/10 text-white shadow-lg">
+                      {catInfo.name}
+                    </div>
+                  )}
+
+                  {/* State/Tags badges */}
+                  {product.tags && product.tags.length > 0 && (
+                    <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-col gap-1">
+                      {product.tags.map((tag, tIdx) => {
+                        if (tag === 'disponible' || tag === 'agotado') return null;
+                        const label = tag === 'mas_vendido' ? 'MÁS VENDIDO' : tag.toUpperCase();
+                        return (
+                          <span key={tIdx} className="bg-brand-primary text-brand-dark font-black text-[7px] sm:text-[9px] px-2 py-0.5 rounded-md shadow-md tracking-wider">
+                            {label}
+                          </span>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-              </div>
-            </motion.div>
-          );
-        })}
-        </AnimatePresence>
-      </motion.div>
+
+                {/* Text Info */}
+                <div className="p-4 sm:p-6 flex flex-col flex-grow relative">
+                  {/* Float Add Button */}
+                  <div className="absolute -top-5 right-4 sm:-top-6 sm:right-6 z-20">
+                    <div className="bg-brand-primary text-brand-dark rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center transition-transform duration-300 transform group-hover:scale-110 group-hover:rotate-90 shadow-[0_10px_20px_rgba(245,158,11,0.4)]">
+                      <Plus size={20} className="stroke-[3]" />
+                    </div>
+                  </div>
+
+                  <h3 className="font-display font-black text-xl sm:text-2xl mb-1.5 sm:mb-2 text-white group-hover:text-brand-primary transition-colors leading-tight pr-8 sm:pr-10 break-words">
+                    {product.name}
+                  </h3>
+                  
+                  <p className="text-gray-400 text-xs sm:text-sm mb-4 sm:mb-6 flex-grow line-clamp-2 leading-relaxed">
+                    {product.desc}
+                  </p>
+
+                  <div className="mt-auto pt-3 sm:pt-4 border-t border-white/5 flex items-center justify-between">
+                    <span className="text-base sm:text-xl font-bold text-white bg-white/5 px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl border border-white/5 inline-block">
+                      {priceText}
+                    </span>
+                    
+                    {product.status === 'agotado' && (
+                      <span className="text-[10px] sm:text-xs font-bold text-red-500 bg-red-500/10 px-2 py-1 rounded-lg border border-red-500/20">
+                        AGOTADO
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })}
+          </AnimatePresence>
+        </motion.div>
+      ) : (
+        <div className="glass-card rounded-[2rem] p-10 text-center max-w-md mx-auto space-y-5 border border-white/5 animate-fadeIn my-12">
+          <div className="w-16 h-16 bg-white/5 border border-white/10 rounded-full flex items-center justify-center mx-auto text-brand-primary shadow-[0_0_20px_rgba(245,158,11,0.1)]">
+            <Search size={24} />
+          </div>
+          <div className="space-y-1">
+            <h4 className="text-base font-black text-white uppercase tracking-wider">No se encontraron snacks</h4>
+            <p className="text-xs text-gray-400 leading-relaxed font-sans">
+              No encontramos productos que coincidan con tu búsqueda o filtros seleccionados en este momento.
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              setActiveTag(null);
+              setCurrentCategory('Todos');
+            }}
+            className="bg-brand-primary text-brand-dark font-black text-xs uppercase tracking-wider px-6 py-3 rounded-xl hover:scale-105 active:scale-95 transition-all cursor-pointer shadow-[0_4px_12px_rgba(245,158,11,0.2)]"
+          >
+            Limpiar Filtros
+          </button>
+        </div>
+      )}
 
       {/* ========================================== */}
       {/* PRODUCT DETAIL MODAL (MODAL PRODUCTO) */}
@@ -224,28 +319,97 @@ export default function MenuSection({
               transition={{ type: 'spring', damping: 25, stiffness: 180 }}
               className="bg-brand-card w-full sm:w-[95%] max-w-lg rounded-t-[2rem] sm:rounded-3xl shadow-2xl relative z-10 max-h-[90dvh] flex flex-col border border-white/10"
             >
-              <div className="w-12 h-1.5 bg-white/20 rounded-full mx-auto mt-3 mb-2 sm:hidden flex-shrink-0" />
-              
-              <button 
-                onClick={closeModal} 
-                className="absolute top-4 right-4 z-20 bg-black/50 backdrop-blur-md text-white rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-brand-primary hover:text-brand-dark transition border border-white/10 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-              
-              {/* Product Image */}
-              <div className="relative h-48 sm:h-64 w-full sm:rounded-t-3xl overflow-hidden flex-shrink-0 bg-white/5">
-                <img 
-                  src={selectedProduct.img || getFoodFallbackImage(selectedProduct.name, selectedProduct.categoryId)} 
-                  alt={selectedProduct.name} 
-                  className="w-full h-full object-cover"
-                  onError={(e) => {
-                    e.currentTarget.onerror = null; // Prevent infinite loops
-                    e.currentTarget.src = getFoodFallbackImage(selectedProduct!.name, selectedProduct!.categoryId);
-                  }}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-brand-card via-transparent to-transparent" />
-              </div>
+              {(() => {
+                const productImages = [
+                  selectedProduct.img,
+                  ...(selectedProduct.gallery || [])
+                ].filter(Boolean) as string[];
+                
+                const displayImages = productImages.length > 0
+                  ? productImages
+                  : [getFoodFallbackImage(selectedProduct.name, selectedProduct.categoryId)];
+
+                return (
+                  <>
+                    <div className="w-12 h-1.5 bg-white/20 rounded-full mx-auto mt-3 mb-2 sm:hidden flex-shrink-0" />
+                    
+                    <button 
+                      onClick={closeModal} 
+                      className="absolute top-4 right-4 z-30 bg-black/50 backdrop-blur-md text-white rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center hover:bg-brand-primary hover:text-brand-dark transition border border-white/10 cursor-pointer"
+                    >
+                      <X size={16} />
+                    </button>
+                    
+                    {/* Product Image Gallery */}
+                    <div className="relative h-48 sm:h-64 w-full sm:rounded-t-3xl overflow-hidden flex-shrink-0 bg-white/5">
+                      <img 
+                        src={displayImages[activeImageIndex]} 
+                        alt={selectedProduct.name} 
+                        className="w-full h-full object-cover transition-all duration-350"
+                        onError={(e) => {
+                          e.currentTarget.onerror = null; // Prevent infinite loops
+                          e.currentTarget.src = getFoodFallbackImage(selectedProduct!.name, selectedProduct!.categoryId);
+                        }}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-brand-card via-transparent to-transparent" />
+
+                      {/* Navigation arrows if >1 image */}
+                      {displayImages.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveImageIndex((prev) => (prev === 0 ? displayImages.length - 1 : prev - 1))}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 z-20 bg-black/60 hover:bg-brand-primary hover:text-brand-dark text-white rounded-full w-8 h-8 flex items-center justify-center transition border border-white/10 active:scale-95 cursor-pointer"
+                          >
+                            <ChevronLeft size={16} className="stroke-[3]" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveImageIndex((prev) => (prev === displayImages.length - 1 ? 0 : prev + 1))}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 bg-black/60 hover:bg-brand-primary hover:text-brand-dark text-white rounded-full w-8 h-8 flex items-center justify-center transition border border-white/10 active:scale-95 cursor-pointer"
+                          >
+                            <ChevronRight size={16} className="stroke-[3]" />
+                          </button>
+                          
+                          {/* Indicator label */}
+                          <div className="absolute bottom-3 right-3 z-20 bg-black/70 backdrop-blur-md px-2.5 py-1 rounded-md text-[9px] font-mono text-gray-300 border border-white/10 font-bold">
+                            {activeImageIndex + 1} / {displayImages.length}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Thumbnail slider if > 1 image */}
+                    {displayImages.length > 1 && (
+                      <div className="flex gap-2 px-5 sm:px-6 py-2 bg-brand-card/90 overflow-x-auto no-scrollbar flex-shrink-0 border-b border-white/5">
+                        {displayImages.map((img, idx) => {
+                          const isActive = idx === activeImageIndex;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setActiveImageIndex(idx)}
+                              className={`w-12 h-12 rounded-lg overflow-hidden border-2 transition-all flex-shrink-0 cursor-pointer ${
+                                isActive ? 'border-brand-primary scale-105 shadow-[0_0_8px_rgba(245,158,11,0.5)]' : 'border-white/10 opacity-60 hover:opacity-100'
+                              }`}
+                            >
+                              <img 
+                                src={img} 
+                                alt={`Thumbnail ${idx}`} 
+                                className="w-full h-full object-cover" 
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = getFoodFallbackImage(selectedProduct!.name, selectedProduct!.categoryId);
+                                }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               
               {/* Content Scroll Area */}
               <div className="px-5 sm:px-6 pb-6 overflow-y-auto overscroll-contain flex-grow no-scrollbar -mt-6 relative z-10">
@@ -266,7 +430,7 @@ export default function MenuSection({
                 {selectedProduct.variants && selectedProduct.variants.length > 0 && (
                   <div className="mb-6 sm:mb-8">
                     <div className="flex items-center justify-between mb-3 sm:mb-4">
-                      <h4 class="font-bold text-white text-base sm:text-lg">
+                      <h4 className="font-bold text-white text-base sm:text-lg">
                         Opciones <span className="text-brand-primary font-normal text-[10px] sm:text-xs ml-1">(Requerido)</span>
                       </h4>
                     </div>

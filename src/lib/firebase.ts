@@ -447,14 +447,13 @@ export async function seedDatabaseIfNeeded() {
       
       console.log('Database seeding completed successfully!');
     } else {
-      console.log('Database already has settings. Ensuring Sophisticated Dark theme colors are applied...');
-      const siteDocRef = doc(db, 'settings', 'site');
-      await setDoc(siteDocRef, {
-        colors: DEFAULT_SETTINGS.colors
-      }, { merge: true });
-      console.log('Sophisticated Dark theme colors applied successfully!');
+      console.log('Database already has settings configured.');
     }
-  } catch (error) {
-    console.error('Error seeding database:', error);
+  } catch (error: any) {
+    if (error?.code === 'permission-denied') {
+      console.log('Client is unauthenticated; skipping database seeding/updates.');
+    } else {
+      console.error('Error seeding database:', error);
+    }
   }
 }

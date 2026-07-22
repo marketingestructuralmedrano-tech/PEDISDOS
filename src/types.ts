@@ -154,4 +154,33 @@ export interface Order {
   address: string;
   paymentMethod: 'efectivo' | 'transferencia' | 'tarjeta';
   cashChangeFor?: number;
+  visto?: boolean;
 }
+
+export interface Employee {
+  uid: string;
+  nombre: string;
+  email: string;
+  pin?: string;
+  rol: 'cajero' | 'admin';
+  activo: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CashSession {
+  id: string;
+  date: string;
+  openingAmount: number;
+  closingAmountExpected?: number;
+  closingAmountReal?: number;
+  diferencia?: number;
+  inflows?: { id: string; concept: string; amount: number; time: string; user?: string }[];
+  outflows?: { id: string; concept: string; amount: number; time: string; user?: string }[];
+  status: 'abierta' | 'cerrada';
+  openedAt: string;
+  closedAt?: string;
+  openedBy?: string;
+  closedBy?: string;
+}
+

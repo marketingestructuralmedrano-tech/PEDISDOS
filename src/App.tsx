@@ -7,10 +7,20 @@ import {
   subscribeToBanners, 
   subscribeToPromotions, 
   subscribeToOrders,
-  createOrder 
+  createOrder,
+  saveProduct,
+  deleteProduct
 } from './lib/db-service';
 import { seedDatabaseIfNeeded } from './lib/firebase';
-import { Category, Product, Order, SiteSettings, Banner, Promotion, OrderItem } from './types';
+import { Category, Product, Order, SiteSettings, Banner, Promotion, OrderItem, Employee } from './types';
+import { 
+  loginAdminSimple, 
+  logoutEmployee, 
+  loginCashierWithPin,
+  getStoredEmployeeSession,
+  DEFAULT_ADMIN_USER
+} from './lib/auth-service';
+
 
 // Import modular components
 import SplashScreen from './components/SplashScreen';
@@ -23,12 +33,28 @@ import CartModal from './components/CartModal';
 import UpsellModal from './components/UpsellModal';
 import CheckoutModal from './components/CheckoutModal';
 import AdminPanel from './components/AdminPanel';
-import { ShoppingBag } from 'lucide-react';
+import POSModule from './components/POSModule';
+import { ShoppingBag, Lock, Eye, EyeOff, ArrowLeft, X } from 'lucide-react';
 
 export default function App() {
   // App view navigation
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+
+  // Routing & Hash navigation
+  const [currentRoute, setCurrentRoute] = useState<'client' | 'admin' | 'pos'>('client');
+  const [currentEmployee, setCurrentEmployee] = useState<Employee | null>(null);
+  const [isEmployeeLoggedIn, setIsEmployeeLoggedIn] = useState(false);
+  const [posUsername, setPosUsername] = useState(DEFAULT_ADMIN_USER);
+  const [posPassword, setPosPassword] = useState('');
+  const [showPosPassword, setShowPosPassword] = useState(false);
+  const [posLoginError, setPosLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
+  // PIN Keypad State for Cajeros
+  const [pinInput, setPinInput] = useState('');
+  const [loginMode, setLoginMode] = useState<'pin' | 'admin'>('pin');
+
 
   // Firestore Data Streams
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -87,10 +113,30 @@ export default function App() {
       setOrders(data);
     });
 
-    // Check hash for direct admin loading
-    if (window.location.hash === '#admin') {
-      setIsAdminOpen(true);
+    // Check hash for direct routing
+    const handleHashChange = () => {
+      const hash = window.location.hash;
+      if (hash === '#admin') {
+        setCurrentRoute('admin');
+        setIsAdminOpen(true);
+      } else if (hash === '#pos') {
+        setCurrentRoute('pos');
+        setIsAdminOpen(false);
+      } else {
+        setCurrentRoute('client');
+        setIsAdminOpen(false);
+      }
+    };
+
+    // Restore saved employee session from localStorage
+    const storedSession = getStoredEmployeeSession();
+    if (storedSession) {
+      setCurrentEmployee(storedSession);
+      setIsEmployeeLoggedIn(true);
     }
+
+    handleHashChange();
+    window.addEventListener('hashchange', handleHashChange);
 
     return () => {
       unsubSettings();
@@ -99,6 +145,7 @@ export default function App() {
       unsubBanners();
       unsubPromotions();
       unsubOrders();
+      window.removeEventListener('hashchange', handleHashChange);
     };
   }, []);
 
@@ -371,6 +418,284 @@ export default function App() {
     return images;
   };
 
+  // Render employee login screen or POS module if route is '#pos'
+  if (currentRoute === 'pos') {
+    if (!settings) {
+      return (
+        <div className="bg-brand-dark min-h-screen text-white flex items-center justify-center font-bold">
+          Cargando configuración...
+        </div>
+      );
+    }
+
+    if (!isEmployeeLoggedIn) {
+      return (
+        <div className="bg-brand-dark min-h-screen text-white flex items-center justify-center p-4 relative">
+          <div 
+            className="absolute inset-0 opacity-10 bg-cover bg-center"
+            style={{ backgroundImage: "url('https://images.unsplash.com/photo-1550547660-d9450f859349?ixlib=rb-1.2.1&auto=format&fit=crop&w=1950&q=80')" }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-brand-dark via-brand-dark/95 to-brand-dark" />
+
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="w-full max-w-md bg-brand-card p-6 sm:p-8 rounded-[2rem] border border-white/10 shadow-2xl relative z-10"
+          >
+            <div className="text-center mb-6">
+              <div className="w-14 h-14 bg-brand-primary/10 rounded-full flex items-center justify-center mx-auto mb-3 border border-brand-primary/20">
+                <Lock className="text-brand-primary" size={24} />
+              </div>
+              <h2 className="text-2xl font-display font-black text-white uppercase">
+                COMANDERO <span className="text-brand-primary font-bold">POS</span>
+              </h2>
+              <p className="text-xs text-gray-400 mt-1">
+                Ingresa tu PIN de 4 dígitos o credenciales de administrador
+              </p>
+
+              {/* Login Mode Selector Tabs */}
+              <div className="grid grid-cols-2 gap-2 mt-4 p-1 bg-brand-dark/80 rounded-xl border border-white/10 text-xs font-bold uppercase">
+                <button
+                  type="button"
+                  onClick={() => { setLoginMode('pin'); setPosLoginError(''); }}
+                  className={`py-2 rounded-lg transition cursor-pointer ${loginMode === 'pin' ? 'bg-brand-primary text-brand-dark shadow' : 'text-gray-400 hover:text-white'}`}
+                >
+                  💳 PIN Cajero
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setLoginMode('admin'); setPosLoginError(''); }}
+                  className={`py-2 rounded-lg transition cursor-pointer ${loginMode === 'admin' ? 'bg-brand-primary text-brand-dark shadow' : 'text-gray-400 hover:text-white'}`}
+                >
+                  👑 Admin Acceso
+                </button>
+              </div>
+            </div>
+
+            {loginMode === 'pin' ? (
+              /* PIN Keypad for Cajeros */
+              <div className="space-y-5">
+                <div className="text-center">
+                  <label className="block text-xs font-bold text-gray-400 mb-2 uppercase tracking-wider">
+                    Ingresa tu PIN de 4 Dígitos
+                  </label>
+                  <div className="flex justify-center gap-3 my-3">
+                    {[0, 1, 2, 3].map((idx) => (
+                      <div
+                        key={idx}
+                        className={`w-12 h-14 rounded-2xl border-2 flex items-center justify-center text-2xl font-black transition-all ${
+                          pinInput.length > idx
+                            ? 'border-brand-primary bg-brand-primary/20 text-brand-primary shadow-[0_0_15px_rgba(242,125,38,0.3)]'
+                            : 'border-white/20 bg-brand-dark/60 text-gray-600'
+                        }`}
+                      >
+                        {pinInput.length > idx ? '●' : ''}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {posLoginError && (
+                  <p className="text-xs text-red-400 bg-red-500/10 p-3 rounded-xl border border-red-500/20 text-center font-semibold">
+                    {posLoginError}
+                  </p>
+                )}
+
+                {/* Touch Keypad Grid */}
+                <div className="grid grid-cols-3 gap-2.5 max-w-xs mx-auto">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={async () => {
+                        if (pinInput.length < 4) {
+                          const nextPin = pinInput + num;
+                          setPinInput(nextPin);
+                          if (nextPin.length === 4) {
+                            setIsLoggingIn(true);
+                            setPosLoginError('');
+                            try {
+                              const emp = await loginCashierWithPin(nextPin);
+                              setCurrentEmployee(emp);
+                              setIsEmployeeLoggedIn(true);
+                            } catch (err: any) {
+                              setPosLoginError(err.message || 'PIN incorrecto');
+                              setPinInput('');
+                            } finally {
+                              setIsLoggingIn(false);
+                            }
+                          }
+                        }
+                      }}
+                      className="h-14 bg-white/5 hover:bg-white/10 active:bg-brand-primary active:text-brand-dark rounded-2xl text-xl font-bold text-white transition flex items-center justify-center border border-white/10 shadow cursor-pointer"
+                    >
+                      {num}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setPinInput('')}
+                    className="h-14 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-2xl text-xs font-bold transition flex items-center justify-center border border-red-500/20 cursor-pointer uppercase"
+                  >
+                    C
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (pinInput.length < 4) {
+                        const nextPin = pinInput + '0';
+                        setPinInput(nextPin);
+                        if (nextPin.length === 4) {
+                          setIsLoggingIn(true);
+                          setPosLoginError('');
+                          try {
+                            const emp = await loginCashierWithPin(nextPin);
+                            setCurrentEmployee(emp);
+                            setIsEmployeeLoggedIn(true);
+                          } catch (err: any) {
+                            setPosLoginError(err.message || 'PIN incorrecto');
+                            setPinInput('');
+                          } finally {
+                            setIsLoggingIn(false);
+                          }
+                        }
+                      }
+                    }}
+                    className="h-14 bg-white/5 hover:bg-white/10 active:bg-brand-primary active:text-brand-dark rounded-2xl text-xl font-bold text-white transition flex items-center justify-center border border-white/10 shadow cursor-pointer"
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinInput(pinInput.slice(0, -1))}
+                    className="h-14 bg-white/5 hover:bg-white/10 text-gray-300 rounded-2xl text-xs font-bold transition flex items-center justify-center border border-white/10 cursor-pointer uppercase"
+                  >
+                    ⌫
+                  </button>
+                </div>
+
+                <div className="pt-2 text-center">
+                  <p className="text-[11px] text-gray-500">
+                    ¿No tienes un PIN asignado? Solicítalo al Administrador.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              /* Admin Simple Form */
+              <form 
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setPosLoginError('');
+                  setIsLoggingIn(true);
+                  try {
+                    const emp = loginAdminSimple(posUsername, posPassword, settings || undefined);
+                    setCurrentEmployee(emp);
+                    setIsEmployeeLoggedIn(true);
+                  } catch (err: any) {
+                    setPosLoginError(err.message || 'Usuario o contraseña incorrectos.');
+                  } finally {
+                    setIsLoggingIn(false);
+                  }
+                }} 
+                className="space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1 uppercase">Usuario Administrador</label>
+                  <input 
+                    type="text" 
+                    required
+                    value={posUsername}
+                    onChange={(e) => setPosUsername(e.target.value)}
+                    placeholder="Alitas"
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-400 mb-1 uppercase">Contraseña</label>
+                  <div className="relative">
+                    <input 
+                      type={showPosPassword ? "text" : "password"} 
+                      required
+                      value={posPassword}
+                      onChange={(e) => setPosPassword(e.target.value)}
+                      placeholder="Alitas245"
+                      className="w-full bg-brand-dark border border-white/10 rounded-xl pl-4 pr-12 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPosPassword(!showPosPassword)}
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white transition-colors cursor-pointer p-1"
+                    >
+                      {showPosPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                {posLoginError && (
+                  <p className="text-xs text-red-500 bg-red-500/10 p-3 rounded-lg border border-red-500/20 leading-relaxed font-medium">
+                    {posLoginError}
+                  </p>
+                )}
+
+                <button 
+                  type="submit"
+                  disabled={isLoggingIn}
+                  className="w-full btn-premium py-3.5 text-white font-bold rounded-xl flex justify-center items-center gap-2 cursor-pointer text-xs uppercase tracking-wider disabled:opacity-50"
+                >
+                  {isLoggingIn ? 'Iniciando sesión...' : 'Ingresar como Admin'}
+                </button>
+              </form>
+            )}
+
+            <button 
+              onClick={() => {
+                window.location.hash = '';
+              }} 
+              className="absolute top-4 right-4 text-gray-500 hover:text-white cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            
+            <div className="mt-6 text-center">
+              <button
+                onClick={() => {
+                  window.location.hash = '';
+                }}
+                className="inline-flex items-center gap-1.5 text-xs text-gray-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <ArrowLeft size={14} /> Volver al sitio público
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      );
+    }
+
+    // Is logged in as employee -> render full POSModule screen
+    return (
+      <div className="bg-brand-dark min-h-screen text-white">
+        <POSModule 
+          categories={categories}
+          products={products}
+          saveProduct={saveProduct}
+          deleteProduct={deleteProduct}
+          onBackToAdmin={() => {
+            // No admin panel back view in fullscreen mode
+          }}
+          settings={settings}
+          userRole={currentEmployee?.rol || 'cajero'}
+          currentEmployee={currentEmployee}
+          onLogout={async () => {
+            await logoutEmployee();
+            setCurrentEmployee(null);
+            setIsEmployeeLoggedIn(false);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="bg-brand-dark min-h-screen text-white relative">
       
@@ -541,6 +866,11 @@ export default function App() {
             banners={banners}
             promotions={promotions}
             settings={settings!}
+            currentEmployee={currentEmployee}
+            onLogout={async () => {
+              await logoutEmployee();
+              setCurrentEmployee(null);
+            }}
           />
         )}
       </AnimatePresence>

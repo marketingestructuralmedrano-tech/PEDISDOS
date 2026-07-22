@@ -3,19 +3,12 @@ import {
   Lock, LogOut, Settings, ShoppingBag, Plus, Trash2, Edit2, Copy, EyeOff, Eye, 
   ChevronRight, BarChart3, Image as ImageIcon, MapPin, Phone, MessageSquare, 
   Layers, Volume2, Save, Calendar, CheckSquare, RefreshCw, X, ArrowUpRight, DollarSign,
-  TrendingUp, Users, ShoppingCart, Percent
+  TrendingUp, Users, ShoppingCart, Percent, Menu, HelpCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  signInWithEmailAndPassword, 
-  signOut, 
-  onAuthStateChanged, 
-  createUserWithEmailAndPassword 
-} from 'firebase/auth';
-import { auth } from '../lib/firebase';
-import { 
   Category, Product, Order, SiteSettings, Banner, Promotion, 
-  ProductVariant, ProductExtra 
+  ProductVariant, ProductExtra, Employee 
 } from '../types';
 import { 
   updateSettings, saveCategory, deleteCategory, saveProduct, 
@@ -23,6 +16,15 @@ import {
   deletePromotion, updateOrderStatus, deleteOrder,
   clearAllOrders, clearAllPOSOrders
 } from '../lib/db-service';
+import {
+  loginAdminSimple,
+  logoutEmployee,
+  createEmployeeAccount,
+  updateEmployeeDoc,
+  deleteEmployeeDoc,
+  subscribeToEmployeesList,
+  DEFAULT_ADMIN_USER
+} from '../lib/auth-service';
 import POSModule from './POSModule';
 
 function compressImage(file: File, maxWidth = 800, maxHeight = 800, quality = 0.75): Promise<string> {
@@ -76,9 +78,11 @@ interface AdminPanelProps {
   banners: Banner[];
   promotions: Promotion[];
   settings: SiteSettings;
+  currentEmployee?: Employee | null;
+  onLogout?: () => void;
 }
 
-type AdminTab = 'products' | 'categories' | 'banners' | 'colors' | 'business' | 'orders' | 'pos';
+type AdminTab = 'statistics' | 'products' | 'categories' | 'banners' | 'colors' | 'business' | 'orders' | 'pos' | 'employees';
 
 export default function AdminPanel({
   isOpen,
@@ -88,18 +92,173 @@ export default function AdminPanel({
   orders,
   banners,
   promotions,
-  settings
+  settings,
+  currentEmployee,
+  onLogout
 }: AdminPanelProps) {
   // Auth state
   const [user, setUser] = useState<any>(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(DEFAULT_ADMIN_USER);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showEmployeePassInAdmin, setShowEmployeePassInAdmin] = useState(false);
 
   // Active tab
-  const [activeTab, setActiveTab] = useState<AdminTab>('products');
+  const [activeTab, setActiveTab] = useState<AdminTab>('statistics');
+
+  // UI States (Toasts, Confirmation Dialogs, Responsive Drawer)
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleConfirmAction = (title: string, message: string, onConfirm: () => void) => {
+    setConfirmModal({ title, message, onConfirm });
+  };
+
+  const renderSidebar = (isMobile: boolean) => {
+    const pendingOrdersCount = orders.filter(o => o.status === 'nuevo').length;
+    const outOfStockProductsCount = products.filter(prod => prod.status === 'agotado').length;
+
+    return (
+      <div className="flex flex-col h-full w-full">
+        <div className="p-6 border-b border-white/10 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <img 
+              src={settings?.logos?.logoUrl || 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'} 
+              className="w-10 h-10 rounded-full object-cover border border-brand-primary"
+              alt="Logo"
+            />
+            <div>
+              <h2 className="text-xs font-display font-black text-white leading-none uppercase tracking-wide">{settings?.business?.nombre || 'EL REY'}</h2>
+              <span className="text-[9px] text-brand-primary tracking-widest mt-1 block font-bold uppercase">SYSTEM PRO</span>
+            </div>
+          </div>
+          {isMobile && (
+            <button 
+              onClick={() => setIsMobileSidebarOpen(false)}
+              className="p-1.5 bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+
+        <nav className="p-4 flex-grow space-y-1.5 overflow-y-auto no-scrollbar">
+          <button 
+            onClick={() => { setActiveTab('statistics'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'statistics' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <BarChart3 size={18} /> Dashboard / Resumen
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('pos'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'pos' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <DollarSign size={18} /> Punto de Venta (POS)
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('orders'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'orders' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <div className="flex items-center gap-3">
+              <ShoppingCart size={18} /> Pedidos Online
+            </div>
+            {pendingOrdersCount > 0 && (
+              <span className="bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-pulse">
+                {pendingOrdersCount}
+              </span>
+            )}
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('products'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'products' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <div className="flex items-center gap-3">
+              <Layers size={18} /> Productos
+            </div>
+            {outOfStockProductsCount > 0 && (
+              <span className="bg-yellow-500 text-brand-dark text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {outOfStockProductsCount}
+              </span>
+            )}
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('categories'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'categories' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <Layers size={18} /> Categorías
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('banners'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'banners' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <ImageIcon size={18} /> Banners
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('colors'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <Settings size={18} /> Colores & Logos
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('business'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'business' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <MapPin size={18} /> Datos del Negocio
+          </button>
+
+          <button 
+            onClick={() => { setActiveTab('employees'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'employees' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <Users size={18} /> Empleados & Roles
+          </button>
+        </nav>
+
+        <div className="p-4 border-t border-white/10 mt-auto space-y-4">
+          <div className="px-2 space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
+              <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
+            </div>
+            <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
+              <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
+                <span className="font-display font-black text-xs text-brand-primary">AM</span>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-white leading-none">Admin Master</p>
+                <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
+              </div>
+            </div>
+          </div>
+
+          <button 
+            onClick={() => { handleLogout(); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition cursor-pointer"
+          >
+            <LogOut size={16} /> Cerrar Sesión
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   // Search/Filters
   const [productSearch, setProductSearch] = useState('');
@@ -111,61 +270,65 @@ export default function AdminPanel({
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
   const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
 
+  // Employee management state
+  const [employeesList, setEmployeesList] = useState<Employee[]>([]);
+  const [showEmpModal, setShowEmpModal] = useState(false);
+  const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
+  const [empName, setEmpName] = useState('');
+  const [empEmail, setEmpEmail] = useState('');
+  const [empPassword, setEmpPassword] = useState('');
+  const [empPin, setEmpPin] = useState('1234');
+  const [empRole, setEmpRole] = useState<'cajero' | 'admin'>('cajero');
+  const [empActive, setEmpActive] = useState(true);
+  const [empSubmitting, setEmpSubmitting] = useState(false);
+
+  useEffect(() => {
+    const unsubEmps = subscribeToEmployeesList((list) => {
+      setEmployeesList(list);
+    });
+    return () => unsubEmps();
+  }, []);
+
   // Local copy of configurations
   const [localSettings, setLocalSettings] = useState<SiteSettings | null>(null);
 
   useEffect(() => {
-    const savedAdmin = localStorage.getItem('elreydelossnacks_admin_logged');
-    const savedEmployee = localStorage.getItem('elreydelossnacks_employee_logged');
-    if (savedAdmin === 'true') {
-      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin', role: 'admin' });
-    } else if (savedEmployee === 'true') {
-      setUser({ email: 'empleado@elreydelossnacks.com', uid: 'alitas-employee', role: 'employee' });
-      setActiveTab('pos');
+    if (currentEmployee) {
+      if (currentEmployee.rol === 'admin') {
+        setUser({ email: currentEmployee.email, uid: currentEmployee.uid, role: 'admin', nombre: currentEmployee.nombre });
+      } else {
+        setUser({ email: currentEmployee.email, uid: currentEmployee.uid, role: 'employee', nombre: currentEmployee.nombre });
+        setActiveTab('pos');
+      }
+    } else {
+      setUser(null);
     }
-  }, []);
+  }, [currentEmployee]);
 
-  useEffect(() => {
-    if (settings) {
-      setLocalSettings(JSON.parse(JSON.stringify(settings)));
-    }
-  }, [settings]);
-
-  useEffect(() => {
-    if (user?.role === 'employee' && activeTab !== 'pos') {
-      setActiveTab('pos');
-    }
-  }, [user, activeTab]);
-
-  if (!isOpen) return null;
-
-  // Smart Sign In & Auto Setup Handler
-  const handleLogin = async (e: React.FormEvent) => {
+  // Simple Admin Login Handler
+  const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
     
-    const inputUser = email.trim().toLowerCase();
-    const inputPassword = password.trim();
-    const isAlitas = inputUser === 'alitas' || inputUser === 'alitas@elreydelossnacks.com';
-    
-    const empUser = (settings?.employeeUsername || 'empleado').trim().toLowerCase();
-    const empPass = (settings?.employeePassword || 'empleado123').trim();
-    
-    if (isAlitas && inputPassword.toLowerCase() === 'alitas245') {
-      localStorage.setItem('elreydelossnacks_admin_logged', 'true');
-      setUser({ email: 'alitas@elreydelossnacks.com', uid: 'alitas-admin', role: 'admin' });
-    } else if (inputUser === empUser && inputPassword === empPass) {
-      localStorage.setItem('elreydelossnacks_employee_logged', 'true');
-      setUser({ email: 'empleado@elreydelossnacks.com', uid: 'alitas-employee', role: 'employee' });
-      setActiveTab('pos');
-    } else {
-      setAuthError('Usuario o contraseña incorrectos.');
+    try {
+      const emp = loginAdminSimple(email, password, localSettings || settings || undefined);
+      if (emp.rol !== 'admin') {
+        logoutEmployee();
+        setUser(null);
+        setAuthError('Acceso restringido: El Panel de Administración requiere rol de Administrador.');
+        return;
+      }
+      setUser({ email: emp.email, uid: emp.uid, role: 'admin', nombre: emp.nombre });
+    } catch (err: any) {
+      setAuthError(err.message || 'Usuario o contraseña de Administrador incorrectos.');
     }
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem('elreydelossnacks_admin_logged');
-    localStorage.removeItem('elreydelossnacks_employee_logged');
+    await logoutEmployee();
+    if (onLogout) {
+      onLogout();
+    }
     setUser(null);
   };
 
@@ -174,22 +337,26 @@ export default function AdminPanel({
     if (!localSettings) return;
     try {
       await updateSettings(localSettings);
-      alert('Configuración guardada exitosamente');
+      showToast('Configuración guardada exitosamente', 'success');
     } catch (err: any) {
-      alert('Error guardando configuración: ' + err.message);
+      showToast('Error guardando configuración: ' + err.message, 'error');
     }
   };
 
   // Handler to clean up all online orders
   const handleClearAllOrders = async () => {
-    if (window.confirm('⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODOS los pedidos online? Esta acción borrará todo el historial y no se puede deshacer.')) {
-      try {
-        await clearAllOrders();
-        alert('Todos los pedidos online han sido eliminados correctamente de la base de datos.');
-      } catch (err: any) {
-        alert('Error al borrar los pedidos: ' + err.message);
+    handleConfirmAction(
+      '¿Eliminar todos los pedidos?',
+      '⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODOS los pedidos online? Esta acción borrará todo el historial y no se puede deshacer.',
+      async () => {
+        try {
+          await clearAllOrders();
+          showToast('Todos los pedidos online han sido eliminados correctamente.', 'success');
+        } catch (err: any) {
+          showToast('Error al borrar los pedidos: ' + err.message, 'error');
+        }
       }
-    }
+    );
   };
 
   // Products Handlers
@@ -215,26 +382,45 @@ export default function AdminPanel({
   };
 
   const handleDuplicateProduct = async (prod: Product) => {
-    const duplicated: Product = {
-      ...JSON.parse(JSON.stringify(prod)),
-      id: 'prod-' + Date.now(),
-      name: prod.name + ' (Copia)',
-      order: products.length + 1
-    };
-    await saveProduct(duplicated);
+    try {
+      const duplicated: Product = {
+        ...JSON.parse(JSON.stringify(prod)),
+        id: 'prod-' + Date.now(),
+        name: prod.name + ' (Copia)',
+        order: products.length + 1
+      };
+      await saveProduct(duplicated);
+      showToast('Producto duplicado exitosamente', 'success');
+    } catch (err: any) {
+      showToast('Error al duplicar: ' + err.message, 'error');
+    }
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (confirm('¿Estás seguro de eliminar este producto?')) {
-      await deleteProduct(id);
-    }
+    handleConfirmAction(
+      '¿Eliminar Producto?',
+      '¿Estás seguro de que deseas eliminar permanentemente este producto?',
+      async () => {
+        try {
+          await deleteProduct(id);
+          showToast('Producto eliminado exitosamente', 'success');
+        } catch (err: any) {
+          showToast('Error al eliminar: ' + err.message, 'error');
+        }
+      }
+    );
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
-    await saveProduct(editingProduct);
-    setEditingProduct(null);
+    try {
+      await saveProduct(editingProduct);
+      setEditingProduct(null);
+      showToast('Producto guardado exitosamente', 'success');
+    } catch (err: any) {
+      showToast('Error al guardar: ' + err.message, 'error');
+    }
   };
 
   // Categories Handlers
@@ -255,16 +441,30 @@ export default function AdminPanel({
   };
 
   const handleDeleteCategory = async (id: string) => {
-    if (confirm('¿Estás seguro de eliminar esta categoría? Los productos asociados podrían quedar huérfanos.')) {
-      await deleteCategory(id);
-    }
+    handleConfirmAction(
+      '¿Eliminar Categoría?',
+      '¿Estás seguro de eliminar esta categoría? Los productos asociados podrían quedar huérfanos.',
+      async () => {
+        try {
+          await deleteCategory(id);
+          showToast('Categoría eliminada exitosamente', 'success');
+        } catch (err: any) {
+          showToast('Error al eliminar: ' + err.message, 'error');
+        }
+      }
+    );
   };
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingCategory) return;
-    await saveCategory(editingCategory);
-    setEditingCategory(null);
+    try {
+      await saveCategory(editingCategory);
+      setEditingCategory(null);
+      showToast('Categoría guardada exitosamente', 'success');
+    } catch (err: any) {
+      showToast('Error al guardar: ' + err.message, 'error');
+    }
   };
 
   // Banners & Promotions Handlers
@@ -286,16 +486,30 @@ export default function AdminPanel({
   };
 
   const handleDeleteBanner = async (id: string) => {
-    if (confirm('¿Eliminar este banner?')) {
-      await deleteBanner(id);
-    }
+    handleConfirmAction(
+      '¿Eliminar Banner?',
+      '¿Estás seguro de que deseas eliminar este banner?',
+      async () => {
+        try {
+          await deleteBanner(id);
+          showToast('Banner eliminado exitosamente', 'success');
+        } catch (err: any) {
+          showToast('Error al eliminar: ' + err.message, 'error');
+        }
+      }
+    );
   };
 
   const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingBanner) return;
-    await saveBanner(editingBanner);
-    setEditingBanner(null);
+    try {
+      await saveBanner(editingBanner);
+      setEditingBanner(null);
+      showToast('Banner guardado exitosamente', 'success');
+    } catch (err: any) {
+      showToast('Error al guardar: ' + err.message, 'error');
+    }
   };
 
   const handleEditPromo = (promo: Promotion) => {
@@ -316,16 +530,30 @@ export default function AdminPanel({
   };
 
   const handleDeletePromo = async (id: string) => {
-    if (confirm('¿Eliminar esta promoción?')) {
-      await deletePromotion(id);
-    }
+    handleConfirmAction(
+      '¿Eliminar Promoción?',
+      '¿Estás seguro de que deseas eliminar esta promoción?',
+      async () => {
+        try {
+          await deletePromotion(id);
+          showToast('Promoción eliminada exitosamente', 'success');
+        } catch (err: any) {
+          showToast('Error al eliminar: ' + err.message, 'error');
+        }
+      }
+    );
   };
 
   const handleSavePromo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPromo) return;
-    await savePromotion(editingPromo);
-    setEditingPromo(null);
+    try {
+      await savePromotion(editingPromo);
+      setEditingPromo(null);
+      showToast('Promoción guardada exitosamente', 'success');
+    } catch (err: any) {
+      showToast('Error al guardar: ' + err.message, 'error');
+    }
   };
 
   // Statistics calculation
@@ -443,95 +671,35 @@ export default function AdminPanel({
           {/* Sidebar Menu Panel */}
           {activeTab !== 'pos' && (
             <aside className="w-64 bg-brand-card border-r border-white/10 flex flex-col h-full flex-shrink-0 hidden md:flex">
-              <div className="p-6 border-b border-white/10 flex items-center gap-3">
-                <img 
-                  src={settings?.logos?.logoUrl || 'https://i.postimg.cc/rw0gcDV3/Whats-App-Image-2026-04-10-at-4-24-45-PM-(1).jpg'} 
-                  className="w-10 h-10 rounded-full object-cover border border-brand-primary"
-                  alt="Logo"
-                />
-                <div>
-                  <h2 className="text-xs font-display font-black text-white leading-none uppercase tracking-wide">{settings?.business?.nombre || 'EL REY'}</h2>
-                  <span className="text-[9px] text-brand-primary tracking-widest mt-1 block font-bold uppercase">SYSTEM PRO</span>
-                </div>
-              </div>
-
-              <nav className="p-4 flex-grow space-y-1.5 overflow-y-auto no-scrollbar">
-                <button 
-                  onClick={() => setActiveTab('pos')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'pos' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <DollarSign size={18} /> Punto de Venta (POS)
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('orders')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'orders' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <ShoppingCart size={18} /> Pedidos Online
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('products')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'products' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <Layers size={18} /> Productos
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('categories')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'categories' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <Layers size={18} /> Categorías
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('banners')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'banners' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <ImageIcon size={18} /> Banners
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('colors')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <Settings size={18} /> Colores & Logos
-                </button>
-
-                <button 
-                  onClick={() => setActiveTab('business')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'business' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
-                >
-                  <MapPin size={18} /> Datos del Negocio
-                </button>
-              </nav>
-
-              <div className="p-4 border-t border-white/10 mt-auto space-y-4">
-                <div className="px-2 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
-                    <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
-                  </div>
-                  <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
-                    <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
-                      <span className="font-display font-black text-xs text-brand-primary">AM</span>
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-white leading-none">Admin Master</p>
-                      <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
-                    </div>
-                  </div>
-                </div>
-
-                <button 
-                  onClick={handleLogout}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-bold text-red-500 hover:bg-red-500/10 transition cursor-pointer"
-                >
-                  <LogOut size={16} /> Cerrar Sesión
-                </button>
-              </div>
+              {renderSidebar(false)}
             </aside>
           )}
+
+          {/* Mobile Sidebar Slide-out Drawer */}
+          <AnimatePresence>
+            {isMobileSidebarOpen && activeTab !== 'pos' && (
+              <div className="fixed inset-0 z-[120] md:hidden flex">
+                {/* Backdrop */}
+                <motion.div 
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 0.5 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setIsMobileSidebarOpen(false)}
+                  className="absolute inset-0 bg-black"
+                />
+                {/* Sidebar Drawer */}
+                <motion.aside 
+                  initial={{ x: '-100%' }}
+                  animate={{ x: 0 }}
+                  exit={{ x: '-100%' }}
+                  transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                  className="absolute top-0 bottom-0 left-0 w-72 bg-brand-card border-r border-white/10 flex flex-col h-full z-10"
+                >
+                  {renderSidebar(true)}
+                </motion.aside>
+              </div>
+            )}
+          </AnimatePresence>
 
           {/* Main Dashboard Panel Body */}
           <main className="flex-grow flex flex-col h-full bg-brand-dark overflow-hidden relative">
@@ -541,20 +709,21 @@ export default function AdminPanel({
               <header className="p-4 sm:p-6 border-b border-white/10 bg-brand-card flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <button 
-                    onClick={onClose}
-                    className="bg-white/5 hover:bg-white/10 p-2 rounded-xl text-gray-400 hover:text-white md:hidden cursor-pointer"
+                    onClick={() => setIsMobileSidebarOpen(true)}
+                    className="bg-white/5 hover:bg-white/10 p-2.5 rounded-xl text-gray-400 hover:text-white md:hidden cursor-pointer"
+                    title="Menu de Navegación"
                   >
-                    <X size={18} />
+                    <Menu size={18} />
                   </button>
-                  <h1 className="text-xl sm:text-2xl font-display font-black text-white uppercase tracking-wider">
-                    ADMINISTRACIÓN
+                  <h1 className="text-lg sm:text-2xl font-display font-black text-white uppercase tracking-wider flex items-center gap-2">
+                    <span className="text-brand-primary hidden sm:inline">●</span> SYSTEM CONTROL
                   </h1>
                 </div>
 
                 <div className="flex items-center gap-3">
                   <button 
                     onClick={onClose} 
-                    className="btn-premium px-4 py-2.5 rounded-xl text-white font-bold text-xs sm:text-sm shadow-md cursor-pointer"
+                    className="bg-brand-primary text-brand-dark font-black px-4 py-2.5 rounded-xl text-xs sm:text-sm shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none hover:brightness-110 transition-all cursor-pointer"
                   >
                     Ver Sitio Cliente
                   </button>
@@ -567,48 +736,6 @@ export default function AdminPanel({
                   </button>
                 </div>
               </header>
-            )}
-
-            {/* Selector de pestañas para móviles */}
-            {activeTab !== 'pos' && (
-              <div className="bg-brand-card border-b border-white/10 md:hidden p-4 space-y-3.5">
-                {/* Botón de Acceso Principal y Destacado al Punto de Venta */}
-                <button
-                  onClick={() => setActiveTab('pos')}
-                  className="w-full bg-brand-primary hover:brightness-110 active:scale-95 text-brand-dark font-black py-3.5 px-4 rounded-2xl text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-brand-primary/10 transition-all cursor-pointer"
-                >
-                  <DollarSign size={18} />
-                  <span>ENTRAR AL PUNTO DE VENTA (TPV MÓVIL)</span>
-                </button>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1.5">
-                    Otras Secciones del Negocio:
-                  </label>
-                  <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
-                    {[
-                      { id: 'orders', label: '🛒 Pedidos', tab: 'orders' },
-                      { id: 'products', label: '🍔 Productos', tab: 'products' },
-                      { id: 'categories', label: '📁 Categorías', tab: 'categories' },
-                      { id: 'banners', label: '🖼️ Banners', tab: 'banners' },
-                      { id: 'colors', label: '🎨 Colores & Logos', tab: 'colors' },
-                      { id: 'business', label: '📍 Datos Negocio', tab: 'business' },
-                    ].map((sec) => (
-                      <button
-                        key={sec.id}
-                        onClick={() => setActiveTab(sec.tab as AdminTab)}
-                        className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all border cursor-pointer select-none ${
-                          activeTab === sec.tab
-                            ? 'bg-brand-primary text-brand-dark border-brand-primary shadow-sm'
-                            : 'bg-brand-dark/40 text-gray-400 border-white/5 hover:text-white'
-                        }`}
-                      >
-                        <span>{sec.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
             )}
 
             {/* Content Display Panel (Tabs content) */}
@@ -1154,7 +1281,7 @@ export default function AdminPanel({
                               if (!val) return;
                               const activeTables = localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'];
                               if (activeTables.includes(val)) {
-                                alert('Esta mesa ya existe.');
+                                showToast('Esta mesa ya existe.', 'error');
                                 return;
                               }
                               setLocalSettings({
@@ -1173,7 +1300,7 @@ export default function AdminPanel({
                             if (!val) return;
                             const activeTables = localSettings.tables || ['Mesa 1', 'Mesa 2', 'Mesa 3', 'Mesa 4', 'Mesa 5', 'Mesa 6'];
                             if (activeTables.includes(val)) {
-                              alert('Esta mesa ya existe.');
+                              showToast('Esta mesa ya existe.', 'error');
                               return;
                             }
                             setLocalSettings({
@@ -1340,6 +1467,140 @@ export default function AdminPanel({
                         className="w-full bg-brand-dark/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-gray-400 focus:outline-none cursor-not-allowed"
                       />
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 9: EMPLOYEES & ROLES (GESTIÓN DE PERSONAL) */}
+              {activeTab === 'employees' && (
+                <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
+                  <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-white/10 pb-5">
+                    <div>
+                      <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                        <Users className="text-brand-primary" size={22} />
+                        Gestión de Personal & Permisos
+                      </h2>
+                      <p className="text-xs text-gray-400 mt-1">
+                        Crea cuentas individuales para cajeros y administradores con seguridad Firebase Auth real.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setEditingEmp(null);
+                        setEmpName('');
+                        setEmpEmail('');
+                        setEmpPassword('');
+                        setEmpPin('1234');
+                        setEmpRole('cajero');
+                        setEmpActive(true);
+                        setShowEmpModal(true);
+                      }}
+                      className="btn-premium px-4 py-2.5 rounded-xl text-white font-bold text-xs flex items-center gap-2 self-start sm:self-auto cursor-pointer"
+                    >
+                      <Plus size={16} /> Crear Nuevo Empleado
+                    </button>
+                  </div>
+
+                  {/* Employees Table */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs font-mono">
+                      <thead>
+                        <tr className="border-b border-white/10 text-gray-400 uppercase">
+                          <th className="pb-3 font-bold">Empleado</th>
+                          <th className="pb-3 font-bold">Correo / Usuario</th>
+                          <th className="pb-3 font-bold">PIN POS</th>
+                          <th className="pb-3 font-bold">Rol</th>
+                          <th className="pb-3 font-bold">Estado</th>
+                          <th className="pb-3 font-bold text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {employeesList.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-gray-500">
+                              No hay empleados registrados. Haz clic en "Crear Nuevo Empleado" para agregar uno.
+                            </td>
+                          </tr>
+                        ) : (
+                          employeesList.map((emp) => (
+                            <tr key={emp.uid} className="hover:bg-white/5 transition">
+                              <td className="py-3.5 pr-3 font-bold text-white">
+                                <div className="flex items-center gap-2.5">
+                                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ${emp.rol === 'admin' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-blue-500/20 text-blue-400 border border-blue-500/30'}`}>
+                                    {emp.nombre.charAt(0).toUpperCase()}
+                                  </div>
+                                  <span>{emp.nombre}</span>
+                                </div>
+                              </td>
+                              <td className="py-3.5 pr-3 text-gray-300">{emp.email}</td>
+                              <td className="py-3.5 pr-3">
+                                <span className="bg-brand-primary/10 text-brand-primary font-mono font-bold px-2.5 py-1 rounded-md border border-brand-primary/20">
+                                  🔑 {emp.pin || 'Sin PIN'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 pr-3">
+                                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${emp.rol === 'admin' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30' : 'bg-blue-500/10 text-blue-400 border border-blue-500/30'}`}>
+                                  {emp.rol === 'admin' ? '👑 Admin' : '💳 Cajero'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 pr-3">
+                                <button
+                                  onClick={async () => {
+                                    try {
+                                      await updateEmployeeDoc(emp.uid, { activo: !emp.activo });
+                                      showToast(`Empleado ${emp.activo ? 'desactivado' : 'activado'} correctamente.`, 'success');
+                                    } catch (e: any) {
+                                      showToast('Error al actualizar estado: ' + e.message, 'error');
+                                    }
+                                  }}
+                                  className={`px-3 py-1 rounded-xl text-[10px] font-bold uppercase transition cursor-pointer ${emp.activo ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-red-500/20 text-red-400 border border-red-500/30'}`}
+                                >
+                                  {emp.activo ? '✓ Activo' : '✕ Inactivo'}
+                                </button>
+                              </td>
+                              <td className="py-3.5 text-right space-x-2">
+                                <button
+                                  onClick={() => {
+                                    setEditingEmp(emp);
+                                    setEmpName(emp.nombre);
+                                    setEmpEmail(emp.email);
+                                    setEmpPassword('');
+                                    setEmpPin(emp.pin || '1234');
+                                    setEmpRole(emp.rol);
+                                    setEmpActive(emp.activo);
+                                    setShowEmpModal(true);
+                                  }}
+                                  className="p-1.5 bg-white/5 hover:bg-white/10 text-gray-300 rounded-lg transition cursor-pointer"
+                                  title="Editar Empleado / Cambiar PIN"
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    handleConfirmAction(
+                                      'Eliminar Empleado',
+                                      `¿Estás seguro de eliminar el acceso para ${emp.nombre}?`,
+                                      async () => {
+                                        try {
+                                          await deleteEmployeeDoc(emp.uid);
+                                          showToast('Empleado eliminado de la base de datos.', 'success');
+                                        } catch (e: any) {
+                                          showToast('Error al eliminar: ' + e.message, 'error');
+                                        }
+                                      }
+                                    );
+                                  }}
+                                  className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg transition cursor-pointer"
+                                  title="Eliminar"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}
@@ -1856,6 +2117,234 @@ export default function AdminPanel({
                   <button type="submit" className="btn-premium px-6 py-2 rounded-xl text-white font-bold cursor-pointer">Guardar</button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* 7. EMPLOYEE FORM DIALOG */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {showEmpModal && (
+          <div className="fixed inset-0 z-[120] flex justify-center items-center p-4">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowEmpModal(false)} className="fixed inset-0 bg-black/80 backdrop-blur-md" />
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} className="bg-brand-card w-full max-w-md rounded-[2rem] border border-white/10 shadow-2xl relative z-10 p-6 space-y-4">
+              <div className="flex justify-between items-center border-b border-white/10 pb-3">
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Users className="text-brand-primary" size={18} />
+                  {editingEmp ? 'Editar Empleado' : 'Crear Nuevo Empleado'}
+                </h3>
+                <button onClick={() => setShowEmpModal(false)} className="text-gray-400 hover:text-white p-1 cursor-pointer">
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!empName.trim() || !empEmail.trim()) {
+                    showToast('Por favor ingresa nombre y correo.', 'error');
+                    return;
+                  }
+                  if (empPin.trim().length !== 4) {
+                    showToast('El PIN POS debe ser de exactamente 4 dígitos.', 'error');
+                    return;
+                  }
+                  if (!editingEmp && !empPassword.trim()) {
+                    showToast('Ingresa una contraseña para la cuenta nueva.', 'error');
+                    return;
+                  }
+
+                  setEmpSubmitting(true);
+                  try {
+                    if (editingEmp) {
+                      await updateEmployeeDoc(editingEmp.uid, {
+                        nombre: empName.trim(),
+                        email: empEmail.trim(),
+                        pin: empPin.trim(),
+                        rol: empRole,
+                        activo: empActive
+                      });
+                      showToast('Empleado actualizado con éxito.', 'success');
+                    } else {
+                      await createEmployeeAccount(
+                        empEmail.trim(),
+                        empPassword.trim(),
+                        empName.trim(),
+                        empRole,
+                        empPin.trim()
+                      );
+                      showToast('¡Empleado creado con éxito!', 'success');
+                    }
+                    setShowEmpModal(false);
+                  } catch (err: any) {
+                    showToast('Error al guardar empleado: ' + err.message, 'error');
+                  } finally {
+                    setEmpSubmitting(false);
+                  }
+                }}
+                className="space-y-4 text-xs font-mono"
+              >
+                <div>
+                  <label className="block text-gray-400 font-bold uppercase mb-1">Nombre Completo</label>
+                  <input
+                    type="text"
+                    required
+                    value={empName}
+                    onChange={(e) => setEmpName(e.target.value)}
+                    placeholder="Ej: Laura Gómez"
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-400 font-bold uppercase mb-1">Correo Electrónico / Usuario</label>
+                  <input
+                    type="text"
+                    required
+                    value={empEmail}
+                    onChange={(e) => setEmpEmail(e.target.value)}
+                    placeholder="laura@elreydelossnacks.com o laura"
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-gray-400 font-bold uppercase mb-1">PIN POS (4 Dígitos para Comandero)</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={4}
+                    value={empPin}
+                    onChange={(e) => setEmpPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="1234"
+                    className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-brand-primary font-bold tracking-widest focus:outline-none focus:border-brand-primary"
+                  />
+                </div>
+
+                {!editingEmp && (
+                  <div>
+                    <label className="block text-gray-400 font-bold uppercase mb-1">Contraseña Firebase Auth</label>
+                    <input
+                      type="password"
+                      required={!editingEmp}
+                      value={empPassword}
+                      onChange={(e) => setEmpPassword(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-brand-primary"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-gray-400 font-bold uppercase mb-1">Rol de Permisos</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setEmpRole('cajero')}
+                      className={`py-3 px-4 rounded-xl border text-xs font-bold uppercase transition flex items-center justify-center gap-2 cursor-pointer ${empRole === 'cajero' ? 'bg-blue-500/20 border-blue-500 text-blue-400' : 'bg-brand-dark border-white/10 text-gray-400'}`}
+                    >
+                      💳 Cajero
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEmpRole('admin')}
+                      className={`py-3 px-4 rounded-xl border text-xs font-bold uppercase transition flex items-center justify-center gap-2 cursor-pointer ${empRole === 'admin' ? 'bg-amber-500/20 border-amber-500 text-amber-400' : 'bg-brand-dark border-white/10 text-gray-400'}`}
+                    >
+                      👑 Admin
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-3 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmpModal(false)}
+                    className="flex-1 bg-white/5 hover:bg-white/10 text-gray-400 py-3 rounded-xl text-xs font-bold uppercase cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={empSubmitting}
+                    className="flex-1 btn-premium text-white py-3 rounded-xl text-xs font-bold uppercase disabled:opacity-50 cursor-pointer"
+                  >
+                    {empSubmitting ? 'Guardando...' : (editingEmp ? 'Guardar Cambios' : 'Crear Empleado')}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* TOAST SYSTEM ACCESSIBLE OVERLAY */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div 
+            initial={{ opacity: 0, y: 50, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-6 right-6 z-[999] flex items-center gap-3 bg-brand-card/90 backdrop-blur-md border border-white/10 shadow-2xl p-4 rounded-2xl max-w-sm"
+          >
+            <div className={`w-3 h-3 rounded-full ${toast.type === 'success' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse' : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse'}`} />
+            <p className="text-sm font-bold text-white leading-tight">
+              {toast.message}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* CONFIRMATION SYSTEM MODAL OVERLAY */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {confirmModal && (
+          <div className="fixed inset-0 z-[990] flex justify-center items-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }} 
+              animate={{ opacity: 1 }} 
+              exit={{ opacity: 0 }} 
+              onClick={() => setConfirmModal(null)} 
+              className="fixed inset-0 bg-black/85 backdrop-blur-md" 
+            />
+            <motion.div 
+              initial={{ scale: 0.95, opacity: 0 }} 
+              animate={{ scale: 1, opacity: 1 }} 
+              exit={{ scale: 0.95, opacity: 0 }} 
+              className="bg-brand-card w-full max-w-md rounded-[2.5rem] border border-white/10 shadow-2xl relative z-10 p-8 text-center"
+            >
+              <div className="w-16 h-16 bg-brand-primary/10 rounded-full flex items-center justify-center mx-auto mb-5 border border-brand-primary/20">
+                <HelpCircle className="text-brand-primary animate-bounce" size={28} />
+              </div>
+              <h3 className="text-xl font-display font-black text-white uppercase tracking-wide mb-2">
+                {confirmModal.title}
+              </h3>
+              <p className="text-sm text-gray-400 mb-6 leading-relaxed">
+                {confirmModal.message}
+              </p>
+              <div className="flex gap-4 justify-center">
+                <button 
+                  type="button" 
+                  onClick={() => setConfirmModal(null)} 
+                  className="px-6 py-3 rounded-xl text-gray-400 hover:text-white font-bold transition hover:bg-white/5 cursor-pointer text-sm"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  type="button" 
+                  onClick={() => {
+                    confirmModal.onConfirm();
+                    setConfirmModal(null);
+                  }} 
+                  className="bg-red-500 hover:bg-red-600 text-white font-black px-6 py-3 rounded-xl transition-all cursor-pointer text-sm shadow-lg shadow-red-500/20 active:translate-y-[2px]"
+                >
+                  Sí, Confirmar
+                </button>
+              </div>
             </motion.div>
           </div>
         )}

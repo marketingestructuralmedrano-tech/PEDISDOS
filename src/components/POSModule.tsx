@@ -7,7 +7,7 @@ import {
   Lock, Utensils, LogOut, Truck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Category, Product, SiteSettings } from '../types';
+import { Category, Product, SiteSettings, Order, Employee } from '../types';
 import { 
   subscribeToPOSOrders, 
   savePOSOrder, 
@@ -17,8 +17,11 @@ import {
   saveOpenTab, 
   deleteOpenTab,
   updateSettings,
-  clearAllPOSOrders
+  clearAllPOSOrders,
+  subscribeToOrders,
+  updateOrderStatus
 } from '../lib/db-service';
+import { getPrinterConfig, savePrinterConfig, printReceipt, PrinterConfig } from '../lib/printer-service';
 
 interface POSModuleProps {
   categories: Category[];
@@ -27,7 +30,8 @@ interface POSModuleProps {
   deleteProduct: (id: string) => Promise<void>;
   onBackToAdmin?: () => void;
   settings?: SiteSettings;
-  userRole?: 'admin' | 'employee';
+  userRole?: 'admin' | 'employee' | 'cajero';
+  currentEmployee?: Employee | null;
   onLogout?: () => void;
 }
 
@@ -70,7 +74,7 @@ interface POSOrder {
   orderType: OrderType;
   tableName?: string;
   operatorName?: string;
-  operatorRole?: 'admin' | 'employee';
+  operatorRole?: 'admin' | 'employee' | 'cajero';
 }
 
 interface CashMovement {
@@ -87,6 +91,7 @@ interface CashSession {
   openingAmount: number;
   closingAmountExpected: number;
   closingAmountReal?: number;
+  diferencia?: number;
   inflows: CashMovement[];
   outflows: CashMovement[];
   status: 'abierta' | 'cerrada';
@@ -145,6 +150,7 @@ export default function POSModule({
   onBackToAdmin, 
   settings,
   userRole = 'admin',
+  currentEmployee,
   onLogout
 }: POSModuleProps) {
   // --- STATE ---
@@ -193,10 +199,25 @@ export default function POSModule({
   const [customTableInput, setCustomTableInput] = useState<string>('');
   const [showMobileCartDrawer, setShowMobileCartDrawer] = useState(false);
 
+  // Custom premium Toast & Confirm states
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleConfirmAction = (title: string, message: string, onConfirm: () => void) => {
+    setConfirmModal({ title, message, onConfirm });
+  };
+
   // Orders History State
   const [posOrders, setPosOrders] = useState<POSOrder[]>([]);
   const [selectedOrderForDetail, setSelectedOrderForDetail] = useState<POSOrder | null>(null);
   const [orderDateFilter, setOrderDateFilter] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyPaymentMethod, setHistoryPaymentMethod] = useState<'Todos' | 'efectivo' | 'transferencia' | 'tarjeta'>('Todos');
 
   // Product management specific to POS
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
@@ -354,7 +375,7 @@ export default function POSModule({
   const handleOpenCashSession = () => {
     const amt = parseFloat(openingAmountInput);
     if (isNaN(amt) || amt < 0) {
-      alert('Por favor introduce un fondo inicial válido.');
+      showToast('Por favor introduce un fondo inicial válido.', 'error');
       return;
     }
 
@@ -380,12 +401,12 @@ export default function POSModule({
 
     const amount = parseFloat(cashMovementAmount);
     if (isNaN(amount) || amount <= 0) {
-      alert('Monto inválido.');
+      showToast('Monto inválido.', 'error');
       return;
     }
 
     if (!cashMovementConcept.trim()) {
-      alert('Por favor indica un concepto.');
+      showToast('Por favor indica un concepto.', 'error');
       return;
     }
 
@@ -409,31 +430,42 @@ export default function POSModule({
     syncSessionToStorage(updatedSession);
     setCashMovementAmount('');
     setCashMovementConcept('');
-    alert('Movimiento registrado con éxito.');
+    showToast('Movimiento registrado con éxito.', 'success');
   };
 
   const handleCloseCashSession = () => {
     if (!currentSession) return;
     const realCash = parseFloat(realCashInput);
     if (isNaN(realCash) || realCash < 0) {
-      alert('Por favor introduce un monto de efectivo real en caja.');
+      showToast('Por favor introduce un monto de efectivo real en caja.', 'error');
       return;
     }
 
+    const expectedCash = getExpectedCash();
+    const diff = realCash - expectedCash;
+
     const updatedSession: CashSession = {
       ...currentSession,
-      closingAmountExpected: getExpectedCash(),
+      closingAmountExpected: expectedCash,
       closingAmountReal: realCash,
+      diferencia: diff,
       status: 'cerrada',
       closedAt: `${getLocalDateString()} ${getLocalTimeString()}`,
-      closedBy: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'
+      closedBy: currentEmployee ? currentEmployee.nombre : (userRole === 'employee' || userRole === 'cajero' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master')
     };
 
     syncSessionToStorage(updatedSession);
     setCurrentSession(null);
     setRealCashInput('');
     setIsClosingModalOpen(false);
-    alert('Caja cerrada con éxito. El reporte de corte ha sido guardado.');
+
+    if (diff === 0) {
+      showToast('✓ Caja cerrada con éxito. Cuadre perfecto ($0.00 MXN).', 'success');
+    } else if (diff < 0) {
+      showToast(`⚠️ Caja cerrada con FALTANTE de -$${Math.abs(diff).toFixed(2)} MXN.`, 'error');
+    } else {
+      showToast(`ℹ️ Caja cerrada con SOBRANTE de +$${diff.toFixed(2)} MXN.`, 'success');
+    }
   };
 
   // Calculate expected cash in active session
@@ -521,7 +553,7 @@ export default function POSModule({
   const addCustomItem = () => {
     const price = parseFloat(customItemPrice);
     if (!customItemName.trim() || isNaN(price) || price <= 0) {
-      alert('Por favor ingresa un nombre y precio válidos para el producto personalizado.');
+      showToast('Por favor ingresa un nombre y precio válidos.', 'error');
       return;
     }
 
@@ -580,7 +612,7 @@ export default function POSModule({
     };
     const updatedTabs = [newTab, ...openTabs];
     saveOpenTabsToLocalStorage(updatedTabs);
-    alert(`Pedido guardado en "${tableName}" (Mesa abierta) con éxito.`);
+    showToast(`Pedido guardado en "${tableName}".`, 'success');
     
     // Reset flow
     setCart([]);
@@ -604,7 +636,7 @@ export default function POSModule({
 
   const handleSaveOpenTab = () => {
     if (cart.length === 0) {
-      alert('El carrito está vacío.');
+      showToast('El carrito está vacío.', 'error');
       return;
     }
 
@@ -623,7 +655,7 @@ export default function POSModule({
         }
         return tab;
       });
-      alert(`Mesa "${selectedTable}" actualizada con éxito.`);
+      showToast(`Mesa "${selectedTable}" actualizada con éxito.`, 'success');
     } else {
       // Create a new open tab
       const newTab: OpenTab = {
@@ -634,7 +666,7 @@ export default function POSModule({
         updatedAt: nowStr
       };
       updatedTabs = [newTab, ...openTabs];
-      alert(`Mesa "${selectedTable}" guardada abierta.`);
+      showToast(`Mesa "${selectedTable}" guardada abierta.`, 'success');
     }
 
     saveOpenTabsToLocalStorage(updatedTabs);
@@ -668,10 +700,15 @@ export default function POSModule({
   };
 
   const handleDeleteTab = (tabId: string, tableName: string) => {
-    if (confirm(`¿Estás seguro de eliminar la mesa "${tableName}"? Se cancelará el pedido pendiente.`)) {
-      const updated = openTabs.filter(t => t.id !== tabId);
-      saveOpenTabsToLocalStorage(updated);
-    }
+    handleConfirmAction(
+      'Eliminar Mesa',
+      `¿Estás seguro de eliminar la mesa "${tableName}"? Se cancelará el pedido pendiente.`,
+      () => {
+        const updated = openTabs.filter(t => t.id !== tabId);
+        saveOpenTabsToLocalStorage(updated);
+        showToast(`Mesa "${tableName}" eliminada con éxito.`, 'success');
+      }
+    );
   };
 
   const cartTotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
@@ -1118,18 +1155,18 @@ export default function POSModule({
       iframeDocument.close();
     } catch (e) {
       console.error("Failed to generate report PDF:", e);
-      alert("Hubo un error al generar el reporte imprimible.");
+      showToast("Hubo un error al generar el reporte imprimible.", "error");
     }
   };
 
   const handleRegisterSale = () => {
     if (cart.length === 0) {
-      alert('El carrito está vacío.');
+      showToast('El carrito está vacío.', 'error');
       return;
     }
 
     if (!currentSession) {
-      alert('Debes tener una sesión de caja chica ABIERTA para registrar ventas.');
+      showToast('Debes tener una sesión de caja abierta para registrar ventas.', 'error');
       setActivePOSTab('caja');
       setIsCheckoutDrawerOpen(false);
       setIsCreatingOrder(false);
@@ -1137,7 +1174,7 @@ export default function POSModule({
     }
 
     if (selectedPaymentMethod === 'efectivo' && !isCashSufficient()) {
-      alert('El efectivo recibido es insuficiente para cubrir el total.');
+      showToast('El efectivo recibido es insuficiente para cubrir el total.', 'error');
       return;
     }
 
@@ -1181,6 +1218,26 @@ export default function POSModule({
 
     // Save for success dialog
     setLastSuccessOrder(newOrder);
+
+    // Auto-Print Thermal Ticket if enabled
+    const pConfig = getPrinterConfig();
+    if (pConfig.autoPrint) {
+      printReceipt({
+        id: newOrder.id,
+        date: newOrder.date,
+        time: newOrder.time,
+        orderType: newOrder.orderType,
+        tableName: newOrder.tableName,
+        items: newOrder.items,
+        totalPrice: newOrder.totalPrice,
+        paymentMethod: newOrder.paymentMethod,
+        cashGiven: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? parseFloat(cashReceivedInput) : undefined,
+        change: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? (parseFloat(cashReceivedInput) - cartTotal) : undefined,
+        businessName: settings?.business?.nombre,
+        businessAddress: settings?.business?.direccion,
+        businessPhone: settings?.business?.telefono
+      });
+    }
     
     // Reset states
     setCart([]);
@@ -1190,56 +1247,63 @@ export default function POSModule({
     setActiveTabId(null);
     setCustomTableInput('');
     setIsCheckoutDrawerOpen(false);
+    showToast('¡Venta registrada con éxito!', 'success');
   };
 
   const handleCancelOrder = (orderId: string) => {
     if (userRole !== 'admin') {
-      alert('⚠️ No tienes autorización. Solo los administradores pueden cancelar ventas del día.');
+      showToast('⚠️ Solo los administradores pueden cancelar ventas.', 'error');
       return;
     }
 
-    if (!confirm('¿Estás seguro de cancelar esta venta del día? El monto será descontado de los totales.')) {
-      return;
-    }
+    handleConfirmAction(
+      'Cancelar Venta',
+      '¿Estás seguro de cancelar esta venta del día? El monto será descontado de los totales.',
+      () => {
+        const updatedOrders = posOrders.map(o => {
+          if (o.id === orderId) {
+            return { ...o, status: 'cancelado' as const };
+          }
+          return o;
+        });
 
-    const updatedOrders = posOrders.map(o => {
-      if (o.id === orderId) {
-        return { ...o, status: 'cancelado' as const };
+        saveOrdersToLocalStorage(updatedOrders);
+
+        // If it was cash and there is an active session, adjust the session
+        const canceledOrder = posOrders.find(o => o.id === orderId);
+        if (canceledOrder && canceledOrder.paymentMethod === 'efectivo' && currentSession) {
+          const updatedSession = { ...currentSession };
+          updatedSession.closingAmountExpected -= canceledOrder.totalPrice;
+          syncSessionToStorage(updatedSession);
+        }
+
+        showToast('Venta cancelada correctamente.', 'success');
+        if (selectedOrderForDetail?.id === orderId) {
+          setSelectedOrderForDetail(null);
+        }
       }
-      return o;
-    });
-
-    saveOrdersToLocalStorage(updatedOrders);
-
-    // If it was cash and there is an active session, adjust the session
-    const canceledOrder = posOrders.find(o => o.id === orderId);
-    if (canceledOrder && canceledOrder.paymentMethod === 'efectivo' && currentSession) {
-      const updatedSession = { ...currentSession };
-      updatedSession.closingAmountExpected -= canceledOrder.totalPrice;
-      syncSessionToStorage(updatedSession);
-    }
-
-    alert('Venta cancelada correctamente.');
-    if (selectedOrderForDetail?.id === orderId) {
-      setSelectedOrderForDetail(null);
-    }
+    );
   };
 
   const handleClearAllPOSOrders = async () => {
     if (userRole !== 'admin') {
-      alert('⚠️ No tienes autorización. Solo los administradores pueden borrar el historial de ventas.');
+      showToast('⚠️ Solo los administradores pueden borrar el historial.', 'error');
       return;
     }
-    if (!confirm('⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODAS las ventas registradas en el TPV? Esta acción no se puede deshacer.')) {
-      return;
-    }
-    try {
-      await clearAllPOSOrders();
-      setSelectedOrderForDetail(null);
-      alert('Se han borrado todas las ventas del TPV de manera permanente.');
-    } catch (err: any) {
-      alert('Error al borrar las ventas: ' + err.message);
-    }
+
+    handleConfirmAction(
+      'Borrar Todo',
+      '⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODAS las ventas registradas en el TPV? Esta acción no se puede deshacer.',
+      async () => {
+        try {
+          await clearAllPOSOrders();
+          setSelectedOrderForDetail(null);
+          showToast('Se han borrado todas las ventas del TPV de manera permanente.', 'success');
+        } catch (err: any) {
+          showToast('Error al borrar las ventas: ' + err.message, 'error');
+        }
+      }
+    );
   };
 
   // --- FILTERS ---
@@ -2766,7 +2830,7 @@ export default function POSModule({
           >
             {/* Sales List */}
             <div className={`flex-grow md:w-2/3 bg-brand-card/30 border border-white/5 rounded-[2rem] p-5 flex flex-col overflow-hidden min-h-0 ${selectedOrderForDetail ? 'hidden md:flex' : 'flex'}`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4 flex-shrink-0">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-white/10 pb-4 flex-shrink-0">
                 <div className="flex items-center gap-3">
                   <h3 className="text-base font-black uppercase tracking-wider text-white">Listado de Ventas</h3>
                   {posOrders.length > 0 && userRole === 'admin' && (
@@ -2778,21 +2842,58 @@ export default function POSModule({
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-400">Filtrar Fecha:</span>
-                  <input
-                    type="date"
-                    value={orderDateFilter}
-                    onChange={(e) => setOrderDateFilter(e.target.value)}
-                    className="bg-brand-dark border border-white/10 rounded-xl px-3.5 py-1.5 text-xs text-white focus:outline-none focus:border-brand-primary font-mono"
-                  />
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* Buscador de pedidos */}
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-gray-500">
+                      <Search size={12} />
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Buscar por ID, mesa, cajero..."
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      className="bg-brand-dark border border-white/10 rounded-xl pl-7 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-brand-primary w-44"
+                    />
+                  </div>
+
+                  {/* Filtro por método de pago */}
+                  <select
+                    value={historyPaymentMethod}
+                    onChange={(e: any) => setHistoryPaymentMethod(e.target.value)}
+                    className="bg-brand-dark border border-white/10 rounded-xl px-2 py-1.5 text-xs text-white focus:outline-none focus:border-brand-primary"
+                  >
+                    <option value="Todos">Método: Todos</option>
+                    <option value="efectivo">Efectivo</option>
+                    <option value="transferencia">Transferencia</option>
+                    <option value="tarjeta">Tarjeta</option>
+                  </select>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-gray-400">Fecha:</span>
+                    <input
+                      type="date"
+                      value={orderDateFilter}
+                      onChange={(e) => setOrderDateFilter(e.target.value)}
+                      className="bg-brand-dark border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-brand-primary font-mono"
+                    />
+                  </div>
                 </div>
               </div>
 
               {/* Table / List scrollable */}
               <div className="flex-grow overflow-y-auto no-scrollbar py-4 space-y-3">
                 {posOrders
-                  .filter(o => o.date === orderDateFilter)
+                  .filter(o => {
+                    const matchesDate = o.date === orderDateFilter;
+                    const matchesSearch = historySearch === '' || 
+                      o.id.toLowerCase().includes(historySearch.toLowerCase()) ||
+                      (o.operatorName && o.operatorName.toLowerCase().includes(historySearch.toLowerCase())) ||
+                      (o.tableName && o.tableName.toLowerCase().includes(historySearch.toLowerCase())) ||
+                      o.items.some(item => item.name.toLowerCase().includes(historySearch.toLowerCase()));
+                    const matchesPayment = historyPaymentMethod === 'Todos' || o.paymentMethod === historyPaymentMethod;
+                    return matchesDate && matchesSearch && matchesPayment;
+                  })
                   .map(order => (
                     <div 
                       key={order.id} 
@@ -4119,6 +4220,77 @@ export default function POSModule({
           </div>
         </div>
       )}
+
+      {/* ========================================== */}
+      {/* TOAST SYSTEM ACCESSIBLE OVERLAY */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div 
+            initial={{ opacity: 0, y: 50, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-6 right-6 z-[999] flex items-center gap-3 bg-brand-card/90 backdrop-blur-md border border-white/10 shadow-2xl p-4 rounded-2xl max-w-sm"
+          >
+            <div className={`w-3 h-3 rounded-full ${toast.type === 'success' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse' : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)] animate-pulse'}`} />
+            <p className="text-sm font-bold text-white leading-tight">
+              {toast.message}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* CONFIRMATION SYSTEM MODAL OVERLAY */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {confirmModal && (
+          <div className="fixed inset-0 z-[990] flex justify-center items-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }} 
+              animate={{ opacity: 1 }} 
+              exit={{ opacity: 0 }} 
+              onClick={() => setConfirmModal(null)} 
+              className="fixed inset-0 bg-black/85 backdrop-blur-md" 
+            />
+            <motion.div 
+              initial={{ scale: 0.95, opacity: 0 }} 
+              animate={{ scale: 1, opacity: 1 }} 
+              exit={{ scale: 0.95, opacity: 0 }} 
+              className="bg-brand-card w-full max-w-md rounded-[2.5rem] border border-white/10 shadow-2xl relative z-10 p-8 text-center"
+            >
+              <div className="w-16 h-16 bg-brand-primary/10 rounded-full flex items-center justify-center mx-auto mb-5 border border-brand-primary/20">
+                <HelpCircle className="text-brand-primary animate-bounce" size={28} />
+              </div>
+              <h3 className="text-xl font-display font-black text-white uppercase tracking-wide mb-2">
+                {confirmModal.title}
+              </h3>
+              <p className="text-sm text-gray-400 mb-6 leading-relaxed">
+                {confirmModal.message}
+              </p>
+              <div className="flex gap-4 justify-center">
+                <button 
+                  type="button" 
+                  onClick={() => setConfirmModal(null)} 
+                  className="px-6 py-3 rounded-xl text-gray-400 hover:text-white font-bold transition hover:bg-white/5 cursor-pointer text-sm"
+                >
+                  Cancelar
+                </button>
+                <button 
+                  type="button" 
+                  onClick={() => {
+                    confirmModal.onConfirm();
+                    setConfirmModal(null);
+                  }} 
+                  className="bg-red-500 hover:bg-red-600 text-white font-black px-6 py-3 rounded-xl transition-all cursor-pointer text-sm shadow-lg shadow-red-500/20 active:translate-y-[2px]"
+                >
+                  Sí, Confirmar
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

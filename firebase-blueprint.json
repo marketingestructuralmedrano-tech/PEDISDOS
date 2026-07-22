@@ -134,9 +134,25 @@
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "System employee user with role and active status",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "nombre": { "type": "string" },
+        "email": { "type": "string" },
+        "rol": { "type": "string" },
+        "activo": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
+    "employees/{employeeId}": {
+      "schema": "Employee",
+      "description": "Registered system employees"
+    },
     "settings/{settingsId}": {
       "schema": "SiteSettings",
       "description": "Global settings"

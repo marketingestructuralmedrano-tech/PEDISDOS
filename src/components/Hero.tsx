@@ -55,7 +55,7 @@ export default function Hero({ title, subtitle, backgroundImage, banners, onScro
         <button 
           id="btn-hero-scroll"
           onClick={onScrollToMenu} 
-          className="btn-premium text-white font-bold py-3 sm:py-4 px-8 sm:px-10 rounded-full text-base sm:text-lg shadow-[0_10px_30px_rgba(245,158,11,0.4)] flex items-center transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+          className="btn-premium text-white font-bold py-3.5 sm:py-4 px-8 sm:px-10 rounded-full text-base sm:text-lg shadow-[0_10px_30px_rgba(245,158,11,0.4)] flex items-center justify-center min-h-[44px] transition-transform hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-brand-dark"
         >
           Ver Menú <ArrowDown size={18} className="ml-3 animate-bounce text-white" />
         </button>
