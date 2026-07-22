@@ -7,6 +7,7 @@ interface NavbarProps {
   subtitle: string;
   isMuted: boolean;
   cartCount: number;
+  hideAdminButton?: boolean;
   onToggleAudio: () => void;
   onOpenCart: () => void;
   onOpenAdmin: () => void;
@@ -19,6 +20,7 @@ export default function Navbar({
   subtitle,
   isMuted,
   cartCount,
+  hideAdminButton = false,
   onToggleAudio,
   onOpenCart,
   onOpenAdmin,
@@ -51,15 +53,17 @@ export default function Navbar({
           {/* Action buttons */}
           <div className="flex items-center space-x-3 sm:space-x-4">
             {/* System / Admin Button */}
-            <button
-              id="btn-nav-admin"
-              onClick={onOpenAdmin}
-              className="relative px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/5 hover:bg-brand-primary/20 border border-white/10 hover:border-brand-primary/40 text-gray-300 hover:text-white transition flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider cursor-pointer"
-              title="Panel de Administración y Sistema POS"
-            >
-              <Settings size={16} className="text-brand-primary" />
-              <span className="hidden md:inline">Acceso Sistema</span>
-            </button>
+            {!hideAdminButton && (
+              <button
+                id="btn-nav-admin"
+                onClick={onOpenAdmin}
+                className="relative px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/5 hover:bg-brand-primary/20 border border-white/10 hover:border-brand-primary/40 text-gray-300 hover:text-white transition flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                title="Panel de Administración y Sistema POS"
+              >
+                <Settings size={16} className="text-brand-primary" />
+                <span className="hidden md:inline">Acceso Sistema</span>
+              </button>
+            )}
 
             {/* Audio Toggle */}
             <button 

@@ -7,9 +7,10 @@ interface FooterProps {
   facebook?: string;
   instagram?: string;
   tiktok?: string;
+  hideAdminButton?: boolean;
 }
 
-export default function Footer({ logo, brandName, subtitle, facebook, instagram, tiktok }: FooterProps) {
+export default function Footer({ logo, brandName, subtitle, facebook, instagram, tiktok, hideAdminButton = false }: FooterProps) {
   const currentYear = new Date().getFullYear();
 
   return (
@@ -72,20 +73,22 @@ export default function Footer({ logo, brandName, subtitle, facebook, instagram,
         )}
         
         {/* Acceso a Personal / Sistema */}
-        <div className="flex justify-center items-center gap-3 my-6">
-          <a
-            href="#admin"
-            className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-300 hover:text-white transition flex items-center gap-1.5 uppercase cursor-pointer"
-          >
-            👑 Panel Administrador
-          </a>
-          <a
-            href="#pos"
-            className="px-4 py-2 rounded-xl bg-brand-primary/10 hover:bg-brand-primary/20 border border-brand-primary/30 text-xs font-bold text-brand-primary transition flex items-center gap-1.5 uppercase cursor-pointer"
-          >
-            💳 Comandero POS (Cajeros)
-          </a>
-        </div>
+        {!hideAdminButton && (
+          <div className="flex justify-center items-center gap-3 my-6">
+            <a
+              href="#admin"
+              className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-300 hover:text-white transition flex items-center gap-1.5 uppercase cursor-pointer"
+            >
+              👑 Panel Administrador
+            </a>
+            <a
+              href="#pos"
+              className="px-4 py-2 rounded-xl bg-brand-primary/10 hover:bg-brand-primary/20 border border-brand-primary/30 text-xs font-bold text-brand-primary transition flex items-center gap-1.5 uppercase cursor-pointer"
+            >
+              💳 Comandero POS (Cajeros)
+            </a>
+          </div>
+        )}
 
         <p className="text-[10px] sm:text-xs text-gray-600 uppercase tracking-wider">
           © {currentYear} {brandName || 'El Rey de los Snacks'}. Todos los derechos reservados.

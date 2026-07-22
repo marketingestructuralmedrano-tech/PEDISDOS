@@ -70,6 +70,8 @@ export interface SiteSettings {
   tables?: string[];
   employeeUsername?: string;
   employeePassword?: string;
+  customMenuUrl?: string;
+  hideAdminButtonOnMenu?: boolean;
 }
 
 export interface Category {

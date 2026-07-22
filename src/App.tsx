@@ -723,6 +723,7 @@ export default function App() {
             subtitle="Snacks"
             isMuted={isMuted}
             cartCount={cart.reduce((sum, item) => sum + item.qty, 0)}
+            hideAdminButton={settings.hideAdminButtonOnMenu}
             onToggleAudio={handleToggleAudio}
             onOpenCart={() => setIsCartOpen(true)}
             onOpenAdmin={() => {
@@ -769,6 +770,7 @@ export default function App() {
             facebook={settings.business.facebook}
             instagram={settings.business.instagram}
             tiktok={settings.business.tiktok}
+            hideAdminButton={settings.hideAdminButtonOnMenu}
           />
 
           {/* ========================================== */}

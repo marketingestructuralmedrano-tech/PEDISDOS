@@ -3,9 +3,10 @@ import {
   Lock, LogOut, Settings, ShoppingBag, Plus, Trash2, Edit2, Copy, EyeOff, Eye, 
   ChevronRight, BarChart3, Image as ImageIcon, MapPin, Phone, MessageSquare, 
   Layers, Volume2, Save, Calendar, CheckSquare, RefreshCw, X, ArrowUpRight, DollarSign,
-  TrendingUp, Users, ShoppingCart, Percent, Menu, HelpCircle
+  TrendingUp, Users, ShoppingCart, Percent, Menu, HelpCircle, Share2, Link as LinkIcon, Check, ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { DEFAULT_SETTINGS } from '../lib/firebase';
 import { 
   Category, Product, Order, SiteSettings, Banner, Promotion, 
   ProductVariant, ProductExtra, Employee 
@@ -82,7 +83,7 @@ interface AdminPanelProps {
   onLogout?: () => void;
 }
 
-type AdminTab = 'statistics' | 'products' | 'categories' | 'banners' | 'colors' | 'business' | 'orders' | 'pos' | 'employees';
+type AdminTab = 'statistics' | 'products' | 'categories' | 'banners' | 'colors' | 'business' | 'orders' | 'pos' | 'employees' | 'links';
 
 export default function AdminPanel({
   isOpen,
@@ -116,9 +117,18 @@ export default function AdminPanel({
   } | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
+  const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
+
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleCopyLink = (text: string, key: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedLinkKey(key);
+    showToast('¡Enlace copiado al portapapeles!', 'success');
+    setTimeout(() => setCopiedLinkKey(null), 2500);
   };
 
   const handleConfirmAction = (title: string, message: string, onConfirm: () => void) => {
@@ -211,6 +221,13 @@ export default function AdminPanel({
           </button>
 
           <button 
+            onClick={() => { setActiveTab('links'); if (isMobile) setIsMobileSidebarOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'links' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
+          >
+            <Share2 size={18} /> Compartir Enlaces
+          </button>
+
+          <button 
             onClick={() => { setActiveTab('colors'); if (isMobile) setIsMobileSidebarOpen(false); }}
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${activeTab === 'colors' ? 'bg-brand-primary text-brand-dark shadow-[0_4px_0_#b45309] active:translate-y-[2px] active:shadow-none' : 'text-gray-400 hover:bg-white/5 hover:text-white'}`}
           >
@@ -290,7 +307,13 @@ export default function AdminPanel({
   }, []);
 
   // Local copy of configurations
-  const [localSettings, setLocalSettings] = useState<SiteSettings | null>(null);
+  const [localSettings, setLocalSettings] = useState<SiteSettings>(settings || DEFAULT_SETTINGS);
+
+  useEffect(() => {
+    if (settings) {
+      setLocalSettings(settings);
+    }
+  }, [settings]);
 
   useEffect(() => {
     if (currentEmployee) {
@@ -1043,7 +1066,7 @@ export default function AdminPanel({
               )}
 
               {/* TAB 6: COLORS & LOGOS (COLORES DEL SITIO) */}
-              {activeTab === 'colors' && localSettings && (
+              {activeTab === 'colors' && (
                 <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-8">
                   <div>
                     <h2 className="text-xl font-bold text-white mb-2">Diseño y Personalización de Colores</h2>
@@ -1339,8 +1362,245 @@ export default function AdminPanel({
                 </div>
               )}
 
+              {/* TAB: COMPARTIR ENLACES Y CONTROL DE VISIBILIDAD DE ACCESO */}
+              {activeTab === 'links' && (
+                <div className="space-y-6">
+                  {/* Header Card */}
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-brand-primary/20 border border-brand-primary/30 flex items-center justify-center text-brand-primary">
+                        <Share2 size={24} />
+                      </div>
+                      <div>
+                        <h2 className="text-xl font-bold text-white">Compartir Enlaces y Control de Acceso</h2>
+                        <p className="text-xs text-gray-400">
+                          Obtén los links directos para tus clientes y empleados, o configura el nivel de visibilidad del sistema.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 1: Direct System Links with 1-click copy */}
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <LinkIcon size={18} className="text-brand-primary" /> Enlaces Directos del Sistema
+                    </h3>
+
+                    <div className="space-y-4">
+                      {/* Menu Link for Customers */}
+                      <div className="bg-brand-dark/60 border border-white/10 p-4 sm:p-5 rounded-2xl space-y-2">
+                        <div className="flex justify-between items-center">
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg">🛒</span>
+                            <span className="text-xs font-black text-white uppercase tracking-wider">Acceso al Menú Digital (Clientes)</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">
+                            PÚBLICO
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-400">
+                          Comparte este enlace a tus clientes por WhatsApp o redes para que vean tu menú digital y realicen sus pedidos.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <input 
+                            type="text" 
+                            readOnly
+                            value={`${window.location.origin}${window.location.pathname}#menu`}
+                            className="flex-grow bg-black/40 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-amber-400 font-mono focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(`${window.location.origin}${window.location.pathname}#menu`, 'menu')}
+                            className="px-4 py-2.5 bg-brand-primary text-brand-dark font-bold text-xs rounded-xl flex items-center justify-center gap-2 hover:brightness-110 active:scale-95 transition cursor-pointer"
+                          >
+                            {copiedLinkKey === 'menu' ? (
+                              <> <Check size={14} /> ¡Copiado! </>
+                            ) : (
+                              <> <Copy size={14} /> Copiar Link Menú </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* POS Comandero Link for Employees */}
+                      <div className="bg-brand-dark/60 border border-white/10 p-4 sm:p-5 rounded-2xl space-y-2">
+                        <div className="flex justify-between items-center">
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg">💳</span>
+                            <span className="text-xs font-black text-white uppercase tracking-wider">Acceso Comandero POS (Empleados / Cajeros)</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-full">
+                            PERSONAL
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-400">
+                          Mándale este link a tus meseros o cajeros para ingresar directamente al Comandero POS en celular o tablet sin pasar por el menú.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <input 
+                            type="text" 
+                            readOnly
+                            value={`${window.location.origin}${window.location.pathname}#pos`}
+                            className="flex-grow bg-black/40 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-amber-400 font-mono focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(`${window.location.origin}${window.location.pathname}#pos`, 'pos')}
+                            className="px-4 py-2.5 bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500 hover:text-brand-dark font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                          >
+                            {copiedLinkKey === 'pos' ? (
+                              <> <Check size={14} /> ¡Copiado! </>
+                            ) : (
+                              <> <Copy size={14} /> Copiar Link POS </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Admin Link */}
+                      <div className="bg-brand-dark/60 border border-white/10 p-4 sm:p-5 rounded-2xl space-y-2">
+                        <div className="flex justify-between items-center">
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg">👑</span>
+                            <span className="text-xs font-black text-white uppercase tracking-wider">Acceso Panel de Administración</span>
+                          </div>
+                          <span className="text-[10px] font-mono font-bold text-red-400 bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded-full">
+                            SOLO ADMIN
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-400">
+                          Tu enlace directo para gestionar catálogo, ventas, caja y configuración general.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <input 
+                            type="text" 
+                            readOnly
+                            value={`${window.location.origin}${window.location.pathname}#admin`}
+                            className="flex-grow bg-black/40 border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-amber-400 font-mono focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(`${window.location.origin}${window.location.pathname}#admin`, 'admin')}
+                            className="px-4 py-2.5 bg-white/10 border border-white/20 text-white hover:bg-white/20 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                          >
+                            {copiedLinkKey === 'admin' ? (
+                              <> <Check size={14} /> ¡Copiado! </>
+                            ) : (
+                              <> <Copy size={14} /> Copiar Link Admin </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 2: Link Personalizado */}
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-4">
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <ExternalLink size={18} className="text-brand-primary" /> Link Personalizado / Dominio Propio
+                    </h3>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Si utilizas un dominio propio, acortador de URL o código QR personalizado, guárdalo aquí para tenerlo a la mano.
+                    </p>
+
+                    <div className="space-y-3">
+                      <label className="block text-xs font-bold text-gray-300 uppercase">Tu Link o Dominio Personalizado</label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input 
+                          type="text"
+                          value={localSettings.customMenuUrl || ''}
+                          onChange={(e) => setLocalSettings({
+                            ...localSettings,
+                            customMenuUrl: e.target.value
+                          })}
+                          placeholder="Ej: https://elreydelossnacks.com/menu"
+                          className="flex-grow bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-xs text-white focus:outline-none focus:border-brand-primary"
+                        />
+                        {localSettings.customMenuUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(localSettings.customMenuUrl!, 'custom')}
+                            className="px-4 py-3 bg-white/10 border border-white/20 text-white hover:bg-white/20 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+                          >
+                            {copiedLinkKey === 'custom' ? <Check size={14} /> : <Copy size={14} />}
+                            Copiar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button 
+                        type="button"
+                        onClick={handleSaveSettings}
+                        className="bg-brand-primary/10 border border-brand-primary/30 hover:bg-brand-primary hover:text-brand-dark px-5 py-2.5 rounded-xl text-brand-primary text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Save size={14} /> Guardar Link Personalizado
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Card 3: Visibility Setting (Hide Admin/System access button on menu for customers) */}
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <h3 className="text-base font-bold text-white flex items-center gap-2">
+                          <Lock size={18} className="text-brand-primary" /> Ocultar Botones del Sistema en el Menú de Clientes
+                        </h3>
+                        <p className="text-xs text-gray-400 max-w-2xl leading-relaxed">
+                          Al activar esta opción, los clientes que abran el menú digital <strong>NO verán el botón "Acceso Sistema"</strong> ni los links al Panel Administrador. Tus empleados únicamente podrán ingresar usando el link directo del Comandero POS (<code>#pos</code>).
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextVal = !localSettings.hideAdminButtonOnMenu;
+                          setLocalSettings({
+                            ...localSettings,
+                            hideAdminButtonOnMenu: nextVal
+                          });
+                        }}
+                        className={`relative inline-flex h-7 w-14 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${localSettings.hideAdminButtonOnMenu ? 'bg-brand-primary' : 'bg-gray-700'}`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${localSettings.hideAdminButtonOnMenu ? 'translate-x-7' : 'translate-x-0'}`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Status info alert */}
+                    <div className={`p-4 rounded-xl border text-xs leading-relaxed flex items-center gap-3 ${localSettings.hideAdminButtonOnMenu ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'}`}>
+                      <span className="text-xl">{localSettings.hideAdminButtonOnMenu ? '🔒' : '👁️'}</span>
+                      <div>
+                        {localSettings.hideAdminButtonOnMenu ? (
+                          <p>
+                            <strong>Modo Privado Activado:</strong> Los botones de Acceso Sistema están ocultos en el menú público. Tus empleados e ingresarás únicamente usando el enlace directo (<code>#admin</code> o <code>#pos</code>).
+                          </p>
+                        ) : (
+                          <p>
+                            <strong>Modo Visible:</strong> Los botones de Acceso Sistema se muestran públicamente en la barra superior y pie de página del menú.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button 
+                        type="button"
+                        onClick={handleSaveSettings}
+                        className="btn-premium px-6 py-2.5 rounded-xl text-white font-bold text-xs flex items-center gap-2 cursor-pointer shadow-lg"
+                      >
+                        <Save size={14} /> Guardar Configuración de Visibilidad
+                      </button>
+                    </div>
+                  </div>
+
+                </div>
+              )}
+
               {/* TAB 7: BUSINESS DATA (DATOS DEL NEGOCIO) */}
-              {activeTab === 'business' && localSettings && (
+              {activeTab === 'business' && (
                 <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
                   <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
                     <h2 className="text-xl font-bold text-white">Configuración del Negocio</h2>
