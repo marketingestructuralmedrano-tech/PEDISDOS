@@ -186,7 +186,7 @@ export default function MenuSection({
           <AnimatePresence mode="popLayout">
             {filteredProducts.map((product, index) => {
               const displayPrice = product.price > 0 ? product.price : (product.variants?.[0]?.price || 0);
-              const priceText = product.variants && product.variants.length > 0 ? `Desde $${displayPrice}` : `$${displayPrice}`;
+              const priceText = `$${displayPrice}`;
               
               // Find Category Info
               const catInfo = categories.find(c => c.id === product.categoryId);
@@ -395,7 +395,7 @@ export default function MenuSection({
                             >
                               <img 
                                 src={img} 
-                                alt={`Thumbnail ${idx}`} 
+                                alt={`Miniatura ${idx + 1}`} 
                                 className="w-full h-full object-cover" 
                                 onError={(e) => {
                                   e.currentTarget.onerror = null;
@@ -525,7 +525,7 @@ export default function MenuSection({
                   disabled={selectedProduct.status === 'agotado'}
                   className="w-full btn-premium text-white font-bold py-3 sm:py-4 rounded-xl sm:rounded-2xl flex justify-between items-center px-4 sm:px-6 transition transform active:scale-95 shadow-[0_10px_20px_rgba(245,158,11,0.3)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  <span className="text-base sm:text-lg">Añadir al Pedido</span>
+                  <span className="text-base sm:text-lg">Agregar al Pedido</span>
                   <span className="bg-black/30 px-2 sm:px-3 py-1 rounded-lg text-lg sm:text-xl font-black">
                     ${getUnitPrice() * qty}
                   </span>

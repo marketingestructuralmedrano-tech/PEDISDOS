@@ -67,7 +67,7 @@ export function loginAdminSimple(
   if (matchesUser && matchesPass) {
     const adminEmp: Employee = {
       uid: 'admin_master',
-      nombre: 'Administrador Master',
+      nombre: 'Administrador General',
       email: validUser,
       pin: '9999',
       rol: 'admin',

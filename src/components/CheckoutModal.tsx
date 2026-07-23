@@ -36,6 +36,7 @@ export default function CheckoutModal({
   const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'transferencia' | 'tarjeta'>('efectivo');
   const [cashAmount, setCashAmount] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; phone?: string; address?: string; cashAmount?: string }>({});
 
   const totalProducts = cartItems.reduce((sum, item) => sum + item.totalPrice, 0);
   const totalPayable = totalProducts + (deliveryType === 'domicilio' ? costoEnvio : 0);
@@ -43,8 +44,23 @@ export default function CheckoutModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
-    if (!name.trim() || !phone.trim()) return;
-    if (deliveryType === 'domicilio' && !address.trim()) return;
+
+    const newErrors: { name?: string; phone?: string; address?: string; cashAmount?: string } = {};
+    if (!name.trim()) newErrors.name = 'Por favor ingresa tu nombre completo.';
+    if (!phone.trim()) newErrors.phone = 'Por favor ingresa un teléfono de contacto.';
+    if (deliveryType === 'domicilio' && !address.trim()) newErrors.address = 'La dirección de entrega es requerida.';
+    if (paymentMethod === 'efectivo' && cashAmount) {
+      const amt = parseFloat(cashAmount);
+      if (isNaN(amt) || amt < totalPayable) {
+        newErrors.cashAmount = `El monto ($${isNaN(amt) ? 0 : amt}) debe ser igual o mayor al total ($${totalPayable}).`;
+      }
+    }
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors);
+      return;
+    }
+    setErrors({});
 
     try {
       setIsSubmitting(true);
@@ -84,7 +100,7 @@ export default function CheckoutModal({
             {/* Header */}
             <div className="bg-brand-dark p-4 sm:p-6 border-b border-white/10 flex justify-between items-center flex-shrink-0">
               <h2 className="text-xl sm:text-2xl font-display font-black text-white">
-                <span className="text-brand-primary">🏁</span> Checkout
+                <span className="text-brand-primary">🏁</span> Finalizar Pedido
               </h2>
               <button 
                 onClick={onClose} 
@@ -108,20 +124,22 @@ export default function CheckoutModal({
                       type="text" 
                       required 
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition" 
+                      onChange={(e) => { setName(e.target.value); setErrors(prev => ({ ...prev, name: undefined })); }}
+                      className={`w-full bg-brand-dark border ${errors.name ? 'border-red-500' : 'border-white/10'} rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition`} 
                       placeholder="Tu Nombre Completo"
                     />
+                    {errors.name && <p className="text-red-400 text-xs mt-1 font-semibold">{errors.name}</p>}
                   </div>
                   <div>
                     <input 
                       type="tel" 
                       required 
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition" 
+                      onChange={(e) => { setPhone(e.target.value); setErrors(prev => ({ ...prev, phone: undefined })); }}
+                      className={`w-full bg-brand-dark border ${errors.phone ? 'border-red-500' : 'border-white/10'} rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition`} 
                       placeholder="Tu Teléfono / WhatsApp"
                     />
+                    {errors.phone && <p className="text-red-400 text-xs mt-1 font-semibold">{errors.phone}</p>}
                   </div>
                 </div>
                 
@@ -191,11 +209,12 @@ export default function CheckoutModal({
                       <textarea 
                         required
                         value={address}
-                        onChange={(e) => setAddress(e.target.value)}
+                        onChange={(e) => { setAddress(e.target.value); setErrors(prev => ({ ...prev, address: undefined })); }}
                         rows={3} 
-                        className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition resize-none" 
+                        className={`w-full bg-brand-dark border ${errors.address ? 'border-red-500' : 'border-white/10'} rounded-xl px-4 py-3 sm:px-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition resize-none`} 
                         placeholder="Ingresa tu dirección completa (Calle, Número, Colonia y referencias claras)..."
                       />
+                      {errors.address && <p className="text-red-400 text-xs mt-1 font-semibold">{errors.address}</p>}
                     </motion.div>
                   )}
                 </div>
@@ -233,12 +252,14 @@ export default function CheckoutModal({
                         </div>
                         <input 
                           type="number" 
+                          min={totalPayable}
                           value={cashAmount}
-                          onChange={(e) => setCashAmount(e.target.value)}
-                          className="w-full bg-brand-dark border border-white/10 rounded-xl pl-7 pr-4 py-3 sm:pl-8 sm:pr-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition" 
+                          onChange={(e) => { setCashAmount(e.target.value); setErrors(prev => ({ ...prev, cashAmount: undefined })); }}
+                          className={`w-full bg-brand-dark border ${errors.cashAmount ? 'border-red-500' : 'border-white/10'} rounded-xl pl-7 pr-4 py-3 sm:pl-8 sm:pr-5 sm:py-4 text-sm sm:text-base text-white placeholder-gray-500 focus:outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary transition`} 
                           placeholder="¿Con cuánto vas a pagar? (Ej. 500)"
                         />
                       </div>
+                      {errors.cashAmount && <p className="text-red-400 text-xs mt-1 font-semibold">{errors.cashAmount}</p>}
                     </motion.div>
                   )}
                 </div>
@@ -247,17 +268,17 @@ export default function CheckoutModal({
                 <div className="border-t border-white/5 py-4 mb-6 text-sm text-gray-400 space-y-2">
                   <div className="flex justify-between">
                     <span>Productos:</span>
-                    <span>${totalProducts} MXN</span>
+                    <span>${totalProducts}</span>
                   </div>
                   {deliveryType === 'domicilio' && (
                     <div className="flex justify-between text-brand-primary">
                       <span>Costo de envío:</span>
-                      <span>${costoEnvio} MXN</span>
+                      <span>${costoEnvio}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-white font-black text-lg pt-2 border-t border-white/5">
                     <span>Total a pagar:</span>
-                    <span className="text-brand-primary">${totalPayable} MXN</span>
+                    <span className="text-brand-primary">${totalPayable}</span>
                   </div>
                 </div>
 

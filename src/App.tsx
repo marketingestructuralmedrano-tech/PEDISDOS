@@ -382,14 +382,14 @@ export default function App() {
 
       text += `━━━━━━━━━━━━━━━━━━━━━━%0A`;
       if (orderData.deliveryType === 'domicilio') {
-        text += `🛵 *Costo Envío:* $${settings.config.costoEnvio} MXN%0A`;
+        text += `🛵 *Costo Envío:* $${settings.config.costoEnvio}%0A`;
       }
-      text += `💰 *TOTAL A PAGAR: $${totalWithShipping} MXN*%0A`;
+      text += `💰 *TOTAL A PAGAR: $${totalWithShipping}*%0A`;
       
       if (orderData.paymentMethod === 'efectivo' && orderData.cashAmount) {
         const change = orderData.cashAmount - totalWithShipping;
         if (change > 0) {
-          text += `💵 *Llevar cambio de:* $${change} MXN%0A`;
+          text += `💵 *Llevar cambio de:* $${change}%0A`;
         }
       }
       

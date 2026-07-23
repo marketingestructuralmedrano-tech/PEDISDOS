@@ -4,7 +4,7 @@ import {
   Send, Layers, Settings, AlertCircle, CheckCircle2, Calculator, TrendingDown, 
   RefreshCw, FileText, BarChart3, Edit, PlusCircle, User, Info, Archive,
   ArrowLeft, ShoppingBag, Printer, ChevronLeft, ChevronRight, X, Clock, HelpCircle,
-  Lock, Utensils, LogOut, Truck
+  Lock, Utensils, LogOut, Truck, Usb, Bluetooth, Globe
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Category, Product, SiteSettings, Order, Employee } from '../types';
@@ -21,7 +21,7 @@ import {
   subscribeToOrders,
   updateOrderStatus
 } from '../lib/db-service';
-import { getPrinterConfig, savePrinterConfig, printReceipt, PrinterConfig } from '../lib/printer-service';
+import { getPrinterConfig, savePrinterConfig, printReceipt, connectUSBPrinter, connectBluetoothPrinter, PrinterConfig } from '../lib/printer-service';
 
 interface POSModuleProps {
   categories: Category[];
@@ -142,6 +142,55 @@ function compressImage(file: File, maxWidth = 800, maxHeight = 800, quality = 0.
   });
 }
 
+// Web Audio API short alert chime for new online store orders
+function playNewOrderSound() {
+  try {
+    const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+
+    const playTone = (freq: number, start: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.35, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    };
+
+    const now = ctx.currentTime;
+    playTone(523.25, now, 0.25);       // C5
+    playTone(659.25, now + 0.15, 0.25); // E5
+    playTone(783.99, now + 0.30, 0.5);  // G5
+  } catch (e) {
+    console.error('Audio chime error:', e);
+  }
+}
+
+const getSeenOnlineOrderIds = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem('elreydelossnacks_seen_online_orders');
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const markOnlineOrderIdSeen = (orderId: string) => {
+  try {
+    const seen = getSeenOnlineOrderIds();
+    seen.add(orderId);
+    localStorage.setItem('elreydelossnacks_seen_online_orders', JSON.stringify(Array.from(seen)));
+  } catch (e) {
+    console.error(e);
+  }
+};
+
 export default function POSModule({ 
   categories, 
   products, 
@@ -153,8 +202,27 @@ export default function POSModule({
   currentEmployee,
   onLogout
 }: POSModuleProps) {
+  // --- ROLE PERMISSIONS ---
+  const effectiveRole = currentEmployee?.rol || (userRole === 'admin' ? 'admin' : 'cajero');
+  const isAdmin = effectiveRole === 'admin';
+  const isCajero = !isAdmin;
+
   // --- STATE ---
-  const [activePOSTab, setActivePOSTab] = useState<'ventas' | 'historial' | 'caja' | 'reportes' | 'productos'>('ventas');
+  const [activePOSTab, setActivePOSTab] = useState<'ventas' | 'historial' | 'caja' | 'reportes' | 'productos' | 'impresora'>('ventas');
+  const [printerConfig, setPrinterConfig] = useState<PrinterConfig>(getPrinterConfig());
+  const [isProcessingSale, setIsProcessingSale] = useState(false);
+  
+  // Real-Time Online Orders Notification State
+  const [onlineOrders, setOnlineOrders] = useState<Order[]>([]);
+  const [newOrderNotification, setNewOrderNotification] = useState<{
+    id: string;
+    customerName: string;
+    totalPrice: number;
+    deliveryType: string;
+    itemsCount: number;
+  } | null>(null);
+  const [showOnlineOrdersModal, setShowOnlineOrdersModal] = useState(false);
+  const [onlineOrderFilter, setOnlineOrderFilter] = useState<string>('todos');
   
   // Ticket width customization state
   const [ticketWidth, setTicketWidth] = useState<'58mm' | '80mm' | 'full'>('80mm');
@@ -282,8 +350,14 @@ export default function POSModule({
     migrateData();
   }, []);
 
-  // --- REAL-TIME FIRESTORE SUBSCRIPTIONS ---
+  // --- REAL-TIME FIRESTORE SUBSCRIPTIONS & NOTIFICATIONS ---
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    }
+
     // 1. Subscribe to POS Orders
     const unsubscribeOrders = subscribeToPOSOrders((orders) => {
       setPosOrders(orders as POSOrder[]);
@@ -302,10 +376,68 @@ export default function POSModule({
       setCurrentSession(active || null);
     });
 
+    // 4. Subscribe to Public Store Online Orders for Real-Time Alerts
+    let isInitialLoad = true;
+    const initialSeen = getSeenOnlineOrderIds();
+
+    const unsubscribeOnlineOrders = subscribeToOrders((orders: Order[]) => {
+      setOnlineOrders(orders);
+
+      if (isInitialLoad) {
+        // Mark all existing orders as seen on initial load to avoid alerting pre-existing orders
+        orders.forEach(o => {
+          if (o.id) initialSeen.add(o.id);
+        });
+        try {
+          localStorage.setItem('elreydelossnacks_seen_online_orders', JSON.stringify(Array.from(initialSeen)));
+        } catch {}
+        isInitialLoad = false;
+        return;
+      }
+
+      // Detect newly arrived online orders
+      const currentSeen = getSeenOnlineOrderIds();
+      const newArrivals = orders.filter(o => o.id && !currentSeen.has(o.id) && o.status !== 'cancelado');
+
+      if (newArrivals.length > 0) {
+        const latest = newArrivals[0];
+
+        // 1. Play alert chime sound
+        playNewOrderSound();
+
+        // 2. Mark seen in localStorage
+        newArrivals.forEach(o => {
+          if (o.id) markOnlineOrderIdSeen(o.id);
+        });
+
+        // 3. Set visual toast/banner
+        setNewOrderNotification({
+          id: latest.id,
+          customerName: latest.customerName || 'Cliente Online',
+          totalPrice: latest.totalPrice || 0,
+          deliveryType: latest.deliveryType === 'domicilio' ? 'A Domicilio' : 'Para Recoger',
+          itemsCount: latest.items?.reduce((sum, item) => sum + item.qty, 0) || 0
+        });
+
+        // 4. Trigger OS Notification
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            new Notification('🚨 ¡Nuevo Pedido Online!', {
+              body: `${latest.customerName || 'Cliente'} - $${latest.totalPrice?.toFixed(2)} (${latest.deliveryType === 'domicilio' ? 'A Domicilio' : 'Recoger'})`,
+              icon: '/favicon.ico'
+            });
+          } catch (e) {
+            console.error('OS Notification error:', e);
+          }
+        }
+      }
+    });
+
     return () => {
       unsubscribeOrders();
       unsubscribeTabs();
       unsubscribeSessions();
+      unsubscribeOnlineOrders();
     };
   }, []);
 
@@ -340,7 +472,7 @@ export default function POSModule({
 
   // --- HELPERS ---
   const formatMoney = (amount: number) => {
-    return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(amount);
+    return `$${Number(amount || 0).toFixed(2)}`;
   };
 
   const formatDateFriendly = (dateStr: string, timeStr: string) => {
@@ -388,7 +520,7 @@ export default function POSModule({
       outflows: [],
       status: 'abierta',
       openedAt: `${getLocalDateString()} ${getLocalTimeString()}`,
-      openedBy: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'
+      openedBy: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador General'
     };
 
     syncSessionToStorage(newSession);
@@ -451,7 +583,7 @@ export default function POSModule({
       diferencia: diff,
       status: 'cerrada',
       closedAt: `${getLocalDateString()} ${getLocalTimeString()}`,
-      closedBy: currentEmployee ? currentEmployee.nombre : (userRole === 'employee' || userRole === 'cajero' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master')
+      closedBy: currentEmployee ? currentEmployee.nombre : (userRole === 'employee' || userRole === 'cajero' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador General')
     };
 
     syncSessionToStorage(updatedSession);
@@ -460,11 +592,11 @@ export default function POSModule({
     setIsClosingModalOpen(false);
 
     if (diff === 0) {
-      showToast('✓ Caja cerrada con éxito. Cuadre perfecto ($0.00 MXN).', 'success');
+      showToast('✓ Caja cerrada con éxito. Cuadre perfecto ($0.00).', 'success');
     } else if (diff < 0) {
-      showToast(`⚠️ Caja cerrada con FALTANTE de -$${Math.abs(diff).toFixed(2)} MXN.`, 'error');
+      showToast(`⚠️ Caja cerrada con FALTANTE de -$${Math.abs(diff).toFixed(2)}.`, 'error');
     } else {
-      showToast(`ℹ️ Caja cerrada con SOBRANTE de +$${diff.toFixed(2)} MXN.`, 'success');
+      showToast(`ℹ️ Caja cerrada con SOBRANTE de +$${diff.toFixed(2)}.`, 'success');
     }
   };
 
@@ -700,6 +832,10 @@ export default function POSModule({
   };
 
   const handleDeleteTab = (tabId: string, tableName: string) => {
+    if (!isAdmin) {
+      showToast('⚠️ Solo los administradores pueden eliminar mesas.', 'error');
+      return;
+    }
     handleConfirmAction(
       'Eliminar Mesa',
       `¿Estás seguro de eliminar la mesa "${tableName}"? Se cancelará el pedido pendiente.`,
@@ -1159,7 +1295,8 @@ export default function POSModule({
     }
   };
 
-  const handleRegisterSale = () => {
+  const handleRegisterSale = async () => {
+    if (isProcessingSale) return;
     if (cart.length === 0) {
       showToast('El carrito está vacío.', 'error');
       return;
@@ -1178,80 +1315,93 @@ export default function POSModule({
       return;
     }
 
-    const newOrder: POSOrder = {
-      id: 'pos-' + Date.now(),
-      items: cart.map(item => ({
-        id: item.product.id,
-        name: item.product.name,
-        qty: item.qty,
-        price: item.price,
-        total: item.price * item.qty,
-        selectedVariant: item.selectedVariant,
-        selectedExtras: item.selectedExtras
-      })),
-      paymentMethod: selectedPaymentMethod,
-      totalPrice: cartTotal,
-      date: getLocalDateString(),
-      time: getLocalTimeString(),
-      status: 'completado',
-      orderType: orderType || 'llevar',
-      tableName: selectedTable || undefined,
-      operatorName: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master',
-      operatorRole: userRole
-    };
+    try {
+      setIsProcessingSale(true);
+      const newOrder: POSOrder = {
+        id: 'pos-' + Date.now(),
+        items: cart.map(item => ({
+          id: item.product.id,
+          name: item.product.name,
+          qty: item.qty,
+          price: item.price,
+          total: item.price * item.qty,
+          selectedVariant: item.selectedVariant,
+          selectedExtras: item.selectedExtras
+        })),
+        paymentMethod: selectedPaymentMethod,
+        totalPrice: cartTotal,
+        date: getLocalDateString(),
+        time: getLocalTimeString(),
+        status: 'completado',
+        orderType: orderType || 'llevar',
+        tableName: selectedTable || undefined,
+        operatorName: userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador General',
+        operatorRole: userRole
+      };
 
-    const updatedOrders = [newOrder, ...posOrders];
-    saveOrdersToLocalStorage(updatedOrders);
+      const updatedOrders = [newOrder, ...posOrders];
+      await saveOrdersToLocalStorage(updatedOrders);
 
-    // Update Expected cash in current session if payment method is cash
-    if (selectedPaymentMethod === 'efectivo') {
-      const updatedSession = { ...currentSession };
-      updatedSession.closingAmountExpected += cartTotal;
-      syncSessionToStorage(updatedSession);
+      // Update Expected cash in current session if payment method is cash
+      if (selectedPaymentMethod === 'efectivo') {
+        const updatedSession = { ...currentSession };
+        updatedSession.closingAmountExpected += cartTotal;
+        await syncSessionToStorage(updatedSession);
+      }
+
+      // If order comes from an open tab, remove it
+      if (activeTabId) {
+        const updatedTabs = openTabs.filter(t => t.id !== activeTabId);
+        await saveOpenTabsToLocalStorage(updatedTabs);
+      }
+
+      // Save for success dialog
+      setLastSuccessOrder(newOrder);
+
+      // Auto-Print Thermal Ticket if enabled
+      const pConfig = getPrinterConfig();
+      if (pConfig.autoPrint) {
+        try {
+          await printReceipt({
+            id: newOrder.id,
+            date: newOrder.date,
+            time: newOrder.time,
+            orderType: newOrder.orderType,
+            tableName: newOrder.tableName,
+            items: newOrder.items,
+            totalPrice: newOrder.totalPrice,
+            paymentMethod: newOrder.paymentMethod,
+            cashGiven: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? parseFloat(cashReceivedInput) : undefined,
+            change: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? (parseFloat(cashReceivedInput) - cartTotal) : undefined,
+            businessName: settings?.business?.nombre,
+            businessAddress: settings?.business?.direccion,
+            businessPhone: settings?.business?.telefono
+          });
+        } catch (printErr) {
+          console.error("Auto-print error:", printErr);
+          showToast('Venta cobrada con éxito. No se pudo imprimir el ticket automáticamente.', 'success');
+        }
+      }
+      
+      // Reset states
+      setCart([]);
+      setCashReceivedInput('');
+      setOrderType(null);
+      setSelectedTable('');
+      setActiveTabId(null);
+      setCustomTableInput('');
+      setIsCheckoutDrawerOpen(false);
+      showToast('✓ Venta cobrada con éxito.', 'success');
+    } catch (err) {
+      console.error("Error processing sale:", err);
+      showToast('Error al registrar el cobro en la base de datos.', 'error');
+    } finally {
+      setIsProcessingSale(false);
     }
-
-    // If order comes from an open tab, remove it
-    if (activeTabId) {
-      const updatedTabs = openTabs.filter(t => t.id !== activeTabId);
-      saveOpenTabsToLocalStorage(updatedTabs);
-    }
-
-    // Save for success dialog
-    setLastSuccessOrder(newOrder);
-
-    // Auto-Print Thermal Ticket if enabled
-    const pConfig = getPrinterConfig();
-    if (pConfig.autoPrint) {
-      printReceipt({
-        id: newOrder.id,
-        date: newOrder.date,
-        time: newOrder.time,
-        orderType: newOrder.orderType,
-        tableName: newOrder.tableName,
-        items: newOrder.items,
-        totalPrice: newOrder.totalPrice,
-        paymentMethod: newOrder.paymentMethod,
-        cashGiven: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? parseFloat(cashReceivedInput) : undefined,
-        change: selectedPaymentMethod === 'efectivo' && cashReceivedInput ? (parseFloat(cashReceivedInput) - cartTotal) : undefined,
-        businessName: settings?.business?.nombre,
-        businessAddress: settings?.business?.direccion,
-        businessPhone: settings?.business?.telefono
-      });
-    }
-    
-    // Reset states
-    setCart([]);
-    setCashReceivedInput('');
-    setOrderType(null);
-    setSelectedTable('');
-    setActiveTabId(null);
-    setCustomTableInput('');
-    setIsCheckoutDrawerOpen(false);
-    showToast('¡Venta registrada con éxito!', 'success');
   };
 
   const handleCancelOrder = (orderId: string) => {
-    if (userRole !== 'admin') {
+    if (!isAdmin) {
       showToast('⚠️ Solo los administradores pueden cancelar ventas.', 'error');
       return;
     }
@@ -1286,7 +1436,7 @@ export default function POSModule({
   };
 
   const handleClearAllPOSOrders = async () => {
-    if (userRole !== 'admin') {
+    if (!isAdmin) {
       showToast('⚠️ Solo los administradores pueden borrar el historial.', 'error');
       return;
     }
@@ -1436,6 +1586,10 @@ export default function POSModule({
 
   // --- CRUD PRODUCT HANDLING ---
   const startCreateProduct = () => {
+    if (!isAdmin) {
+      showToast('⚠️ Permiso denegado: Solo administradores pueden crear productos.', 'error');
+      return;
+    }
     setEditingProduct({
       id: 'prod-' + Date.now(),
       categoryId: categories[0]?.id || '',
@@ -1453,11 +1607,19 @@ export default function POSModule({
   };
 
   const startEditProduct = (p: Product) => {
+    if (!isAdmin) {
+      showToast('⚠️ Permiso denegado: Solo administradores pueden editar productos o precios.', 'error');
+      return;
+    }
     setEditingProduct({ ...p });
   };
 
   const handleSaveProductFromPOS = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      showToast('⚠️ Permiso denegado: Solo administradores pueden guardar cambios.', 'error');
+      return;
+    }
     if (!editingProduct || !editingProduct.id || !editingProduct.name) return;
 
     try {
@@ -1486,6 +1648,10 @@ export default function POSModule({
   };
 
   const handleDeleteProductFromPOS = async (id: string) => {
+    if (!isAdmin) {
+      showToast('⚠️ Permiso denegado: Solo administradores pueden eliminar productos.', 'error');
+      return;
+    }
     if (confirm('¿Estás seguro de eliminar este producto? Se eliminará de la base de datos de Firestore.')) {
       try {
         await deleteProduct(id);
@@ -1559,7 +1725,7 @@ export default function POSModule({
               </h1>
               <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-0.5 font-mono">
                 <span className="xs:hidden">👤 {userRole === 'employee' ? (settings?.employeeUsername?.toUpperCase() || 'EMP') : 'ADMIN'}</span>
-                <span className="hidden xs:inline">Operador: {userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador Master'}</span>
+                <span className="hidden xs:inline">Operador: {userRole === 'employee' ? (settings?.employeeUsername || 'Empleado TPV') : 'Administrador General'}</span>
               </p>
             </div>
           </div>
@@ -1606,6 +1772,27 @@ export default function POSModule({
             }`}
           >
             <Layers size={14} /> Catálogo Rápido
+          </button>
+          <button
+            onClick={() => { setIsCreatingOrder(false); setActivePOSTab('impresora'); }}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition ${
+              activePOSTab === 'impresora' ? 'bg-brand-primary text-brand-dark' : 'text-gray-400 hover:text-white'
+            }`}
+          >
+            <Printer size={14} /> Tiquetera
+          </button>
+          
+          {/* Online Store Orders Button */}
+          <button
+            onClick={() => setShowOnlineOrdersModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition bg-amber-500/20 text-amber-300 border border-amber-500/30 hover:bg-amber-500 hover:text-brand-dark cursor-pointer relative"
+          >
+            <ShoppingBag size={14} /> Pedidos Online
+            {onlineOrders.filter(o => o.status === 'nuevo').length > 0 && (
+              <span className="bg-red-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full animate-pulse ml-0.5">
+                {onlineOrders.filter(o => o.status === 'nuevo').length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -1663,6 +1850,14 @@ export default function POSModule({
           }`}
         >
           <Layers size={16} /> Catálogo
+        </button>
+        <button
+          onClick={() => { setIsCreatingOrder(false); setActivePOSTab('impresora'); }}
+          className={`flex flex-col items-center gap-1 py-1 px-2.5 rounded-lg text-[9px] font-black uppercase transition-all ${
+            activePOSTab === 'impresora' ? 'text-brand-primary font-bold' : 'text-gray-400'
+          }`}
+        >
+          <Printer size={16} /> Impresora
         </button>
       </div>
 
@@ -1831,7 +2026,7 @@ export default function POSModule({
                                   onClick={() => handleAddMoreToTab(tab)}
                                   className="col-span-5 bg-white/5 hover:bg-white/10 text-[10px] text-white py-2 rounded-xl font-black uppercase tracking-wider transition-all text-center cursor-pointer flex items-center justify-center gap-1"
                                 >
-                                  Añadir
+                                  Agregar
                                 </button>
                                 <button
                                   type="button"
@@ -2145,7 +2340,7 @@ export default function POSModule({
                           disabled={cart.length === 0}
                           className="bg-emerald-500/10 hover:bg-emerald-500 text-emerald-400 hover:text-white px-5 py-3.5 rounded-xl text-xs font-black uppercase tracking-wider border border-emerald-500/20 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
                         >
-                          Añadir y Dejar Abierta
+                          Agregar y Dejar Abierta
                         </button>
                         <button
                           type="button"
@@ -2833,7 +3028,7 @@ export default function POSModule({
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-white/10 pb-4 flex-shrink-0">
                 <div className="flex items-center gap-3">
                   <h3 className="text-base font-black uppercase tracking-wider text-white">Listado de Ventas</h3>
-                  {posOrders.length > 0 && userRole === 'admin' && (
+                  {posOrders.length > 0 && isAdmin && (
                     <button
                       onClick={handleClearAllPOSOrders}
                       className="bg-red-500/15 text-red-400 hover:bg-red-500 hover:text-white px-2.5 py-1 rounded-lg text-[10px] uppercase font-bold tracking-wider transition flex items-center gap-1 cursor-pointer border border-red-500/20"
@@ -2928,7 +3123,7 @@ export default function POSModule({
                             )}
                             <span>•</span>
                             <span className="bg-brand-primary/10 text-brand-primary px-1.5 py-0.5 rounded text-[9px] font-bold">
-                              👤 {order.operatorName || 'Administrador Master'}
+                              👤 {order.operatorName || 'Administrador General'}
                             </span>
                           </p>
                         </div>
@@ -2983,7 +3178,7 @@ export default function POSModule({
                         )}
                       </div>
                       <p className="text-xs text-gray-400 mt-1 font-mono">Registrado: {selectedOrderForDetail.date} a las {selectedOrderForDetail.time}</p>
-                      <p className="text-xs text-gray-400 mt-1 font-mono">Cajero/Operador: <span className="text-brand-primary font-bold">{selectedOrderForDetail.operatorName || 'Administrador Master'}</span></p>
+                      <p className="text-xs text-gray-400 mt-1 font-mono">Cajero/Operador: <span className="text-brand-primary font-bold">{selectedOrderForDetail.operatorName || 'Administrador General'}</span></p>
                     </div>
 
                     <div className="flex-grow overflow-y-auto no-scrollbar space-y-3">
@@ -3011,7 +3206,7 @@ export default function POSModule({
                     </div>
                   </div>
 
-                  {selectedOrderForDetail.status === 'completado' && userRole === 'admin' && (
+                  {selectedOrderForDetail.status === 'completado' && isAdmin && (
                     <button
                       onClick={() => handleCancelOrder(selectedOrderForDetail.id)}
                       className="w-full bg-red-500/10 border border-red-500/20 hover:bg-red-500 text-red-500 hover:text-white py-3 font-bold rounded-xl text-xs sm:text-sm uppercase tracking-wide mt-4 transition cursor-pointer"
@@ -3826,6 +4021,261 @@ export default function POSModule({
             </div>
           </motion.div>
         )}
+
+        {/* ============================================================= */}
+        {/* TAB 6: CONFIGURACIÓN DE IMPRESORA TÉRMICA */}
+        {activePOSTab === 'impresora' && (
+          <motion.div
+            key="impresora"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="flex-grow flex flex-col space-y-6 overflow-y-auto pr-1 no-scrollbar max-w-4xl mx-auto w-full"
+          >
+            <div className="bg-brand-card border border-white/10 rounded-[2rem] p-6 space-y-6">
+              <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 bg-brand-primary/10 rounded-2xl flex items-center justify-center text-brand-primary border border-brand-primary/20">
+                    <Printer size={24} />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-black text-white uppercase tracking-wide">Configuración de Impresora Térmica</h2>
+                    <p className="text-xs text-gray-400">Selecciona y vincula tu impresora POS (80mm o 58mm) vía USB, Bluetooth o Impresión del Navegador.</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`w-3 h-3 rounded-full ${printerConfig.connectionType !== 'browser' ? 'bg-green-500 animate-pulse' : 'bg-amber-500'}`} />
+                  <span className="text-xs font-mono font-bold text-gray-300 uppercase">
+                    {printerConfig.connectionType === 'webusb' ? 'USB Conectado' : printerConfig.connectionType === 'webbluetooth' ? 'Bluetooth Activo' : 'Modo Navegador'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Connection Types */}
+              <div className="space-y-3">
+                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">Método de Conexión</label>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Browser */}
+                  <div
+                    onClick={() => {
+                      const updated = { ...printerConfig, connectionType: 'browser' as const };
+                      setPrinterConfig(updated);
+                      savePrinterConfig(updated);
+                      showToast('Modo de impresión cambiado a Navegador HTML', 'success');
+                    }}
+                    className={`p-4 rounded-2xl border cursor-pointer transition flex flex-col justify-between space-y-3 ${
+                      printerConfig.connectionType === 'browser'
+                        ? 'bg-brand-primary/15 border-brand-primary text-white'
+                        : 'bg-brand-dark/60 border-white/10 text-gray-400 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Globe size={20} className={printerConfig.connectionType === 'browser' ? 'text-brand-primary' : 'text-gray-400'} />
+                      {printerConfig.connectionType === 'browser' && (
+                        <span className="bg-brand-primary text-brand-dark text-[9px] font-black px-2 py-0.5 rounded-full uppercase">Activo</span>
+                      )}
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-white">Navegador / PDF</h3>
+                      <p className="text-[11px] text-gray-400 mt-1">Usa la ventana de impresión del sistema (iframe + window.print).</p>
+                    </div>
+                  </div>
+
+                  {/* WebUSB */}
+                  <div
+                    onClick={() => {
+                      const updated = { ...printerConfig, connectionType: 'webusb' as const };
+                      setPrinterConfig(updated);
+                      savePrinterConfig(updated);
+                      showToast('Modo de impresión cambiado a WebUSB', 'success');
+                    }}
+                    className={`p-4 rounded-2xl border cursor-pointer transition flex flex-col justify-between space-y-3 ${
+                      printerConfig.connectionType === 'webusb'
+                        ? 'bg-brand-primary/15 border-brand-primary text-white'
+                        : 'bg-brand-dark/60 border-white/10 text-gray-400 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Usb size={20} className={printerConfig.connectionType === 'webusb' ? 'text-brand-primary' : 'text-gray-400'} />
+                      {printerConfig.connectionType === 'webusb' && (
+                        <span className="bg-brand-primary text-brand-dark text-[9px] font-black px-2 py-0.5 rounded-full uppercase">Activo</span>
+                      )}
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-white">USB Directo (WebUSB)</h3>
+                      <p className="text-[11px] text-gray-400 mt-1">Impresión silenciosa directa a impresoras térmicas USB por comandos ESC/POS.</p>
+                    </div>
+                  </div>
+
+                  {/* WebBluetooth */}
+                  <div
+                    onClick={() => {
+                      const updated = { ...printerConfig, connectionType: 'webbluetooth' as const };
+                      setPrinterConfig(updated);
+                      savePrinterConfig(updated);
+                      showToast('Modo de impresión cambiado a WebBluetooth', 'success');
+                    }}
+                    className={`p-4 rounded-2xl border cursor-pointer transition flex flex-col justify-between space-y-3 ${
+                      printerConfig.connectionType === 'webbluetooth'
+                        ? 'bg-brand-primary/15 border-brand-primary text-white'
+                        : 'bg-brand-dark/60 border-white/10 text-gray-400 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Bluetooth size={20} className={printerConfig.connectionType === 'webbluetooth' ? 'text-brand-primary' : 'text-gray-400'} />
+                      {printerConfig.connectionType === 'webbluetooth' && (
+                        <span className="bg-brand-primary text-brand-dark text-[9px] font-black px-2 py-0.5 rounded-full uppercase">Activo</span>
+                      )}
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-sm text-white">Bluetooth Directo</h3>
+                      <p className="text-[11px] text-gray-400 mt-1">Vinculación inalámbrica directa para tiqueteras portátiles térmicas.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hardware Pairing Controls */}
+              {printerConfig.connectionType === 'webusb' && (
+                <div className="bg-brand-dark/80 p-5 rounded-2xl border border-white/10 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-sm text-white">Vincular Dispositivo USB</h4>
+                      <p className="text-xs text-gray-400">Presiona para solicitar permiso del navegador y seleccionar tu tiquetera USB.</p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const success = await connectUSBPrinter();
+                        if (success) {
+                          const conf = getPrinterConfig();
+                          setPrinterConfig(conf);
+                          showToast('✓ Impresora USB vinculada con éxito', 'success');
+                        } else {
+                          showToast('No se pudo conectar la impresora USB o se canceló el permiso.', 'error');
+                        }
+                      }}
+                      className="bg-brand-primary hover:bg-brand-primary/90 text-brand-dark font-black px-4 py-2.5 rounded-xl text-xs uppercase flex items-center gap-2 cursor-pointer transition shadow-lg"
+                    >
+                      <Usb size={16} /> Conectar Impresora USB
+                    </button>
+                  </div>
+                  {printerConfig.usbVendorId && (
+                    <div className="text-xs font-mono text-green-400 bg-green-500/10 p-2.5 rounded-xl border border-green-500/20">
+                      ✓ Dispositivo guardado: VendorId 0x{printerConfig.usbVendorId.toString(16)} | ProductId 0x{printerConfig.usbProductId?.toString(16)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {printerConfig.connectionType === 'webbluetooth' && (
+                <div className="bg-brand-dark/80 p-5 rounded-2xl border border-white/10 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-sm text-white">Vincular Dispositivo Bluetooth</h4>
+                      <p className="text-xs text-gray-400">Busca y vincula tu impresora térmica Bluetooth cercana.</p>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const success = await connectBluetoothPrinter();
+                        if (success) {
+                          const conf = getPrinterConfig();
+                          setPrinterConfig(conf);
+                          showToast('✓ Impresora Bluetooth vinculada con éxito', 'success');
+                        } else {
+                          showToast('No se pudo vincular la impresora Bluetooth o el navegador no es compatible.', 'error');
+                        }
+                      }}
+                      className="bg-brand-primary hover:bg-brand-primary/90 text-brand-dark font-black px-4 py-2.5 rounded-xl text-xs uppercase flex items-center gap-2 cursor-pointer transition shadow-lg"
+                    >
+                      <Bluetooth size={16} /> Conectar Bluetooth
+                    </button>
+                  </div>
+                  {printerConfig.bluetoothDeviceName && (
+                    <div className="text-xs font-mono text-green-400 bg-green-500/10 p-2.5 rounded-xl border border-green-500/20">
+                      ✓ Dispositivo guardado: {printerConfig.bluetoothDeviceName}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Ticket Width Selector */}
+              <div className="space-y-3">
+                <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider">Ancho del Papel Térmico</label>
+                <div className="flex gap-4">
+                  <button
+                    onClick={() => {
+                      const updated = { ...printerConfig, paperWidth: '80mm' as const };
+                      setPrinterConfig(updated);
+                      savePrinterConfig(updated);
+                    }}
+                    className={`flex-1 py-3 px-4 rounded-xl font-bold text-xs border uppercase transition ${
+                      printerConfig.paperWidth === '80mm'
+                        ? 'bg-brand-primary text-brand-dark border-brand-primary'
+                        : 'bg-brand-dark/60 text-gray-400 border-white/10 hover:border-white/20'
+                    }`}
+                  >
+                    Papel 80mm (Estándar POS)
+                  </button>
+                  <button
+                    onClick={() => {
+                      const updated = { ...printerConfig, paperWidth: '58mm' as const };
+                      setPrinterConfig(updated);
+                      savePrinterConfig(updated);
+                    }}
+                    className={`flex-1 py-3 px-4 rounded-xl font-bold text-xs border uppercase transition ${
+                      printerConfig.paperWidth === '58mm'
+                        ? 'bg-brand-primary text-brand-dark border-brand-primary'
+                        : 'bg-brand-dark/60 text-gray-400 border-white/10 hover:border-white/20'
+                    }`}
+                  >
+                    Papel 58mm (Portátil / Estrecho)
+                  </button>
+                </div>
+              </div>
+
+              {/* Test Ticket & Instructions */}
+              <div className="pt-4 border-t border-white/10 flex flex-col md:flex-row items-center justify-between gap-4">
+                <div className="text-xs text-gray-400 space-y-1">
+                  <p className="font-bold text-white">💡 Tip para Impresión Silenciosa Automática en Navegador:</p>
+                  <p>Inicia tu navegador Chrome/Edge con la bandera <code className="bg-white/10 px-1.5 py-0.5 rounded text-brand-primary font-mono">--kiosk-printing</code> para imprimir tickets al instante sin abrir la ventana emergente del sistema.</p>
+                </div>
+                <button
+                  onClick={async () => {
+                    const testReceiptData = {
+                      businessName: settings?.business?.nombre || 'ANTIGRAVITY POS',
+                      businessAddress: settings?.business?.direccion || 'Calle Cama de Piedra 34, Nezahualcóyotl',
+                      businessPhone: settings?.business?.whatsapp || '55 1234 5678',
+                      id: 'TEST-001',
+                      orderId: 'TEST-001',
+                      date: getLocalDateString(),
+                      time: getLocalTimeString(),
+                      items: [
+                        { name: 'Prueba Tiquetera 80mm', qty: 1, price: 150, total: 150 },
+                        { name: 'Snack de Muestra Extra', qty: 2, price: 25, total: 50 }
+                      ],
+                      totalPrice: 200,
+                      cashReceived: 200,
+                      cashChange: 0,
+                      paymentMethod: 'EFECTIVO',
+                      cajero: currentEmployee ? currentEmployee.nombre : 'Cajero TPV'
+                    };
+                    showToast('Enviando ticket de prueba a la impresora...', 'success');
+                    try {
+                      await printReceipt(testReceiptData);
+                      showToast('✓ Ticket de prueba enviado exitosamente', 'success');
+                    } catch (err) {
+                      console.error('Error printing test receipt:', err);
+                      showToast('No se pudo imprimir el ticket. Revisa la conexión con tu impresora.', 'error');
+                    }
+                  }}
+                  className="w-full md:w-auto bg-green-500/20 hover:bg-green-500 hover:text-brand-dark text-green-400 font-black px-6 py-3 rounded-xl border border-green-500/30 text-xs uppercase transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <Printer size={16} /> Imprimir Ticket de Prueba
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
         </AnimatePresence>
       </div>
 
@@ -4220,6 +4670,222 @@ export default function POSModule({
           </div>
         </div>
       )}
+
+      {/* ========================================== */}
+      {/* REAL-TIME NEW ONLINE ORDER NOTIFICATION BANNER */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {newOrderNotification && (
+          <motion.div
+            initial={{ opacity: 0, y: -60, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -60, scale: 0.95 }}
+            className="fixed top-4 left-1/2 transform -translate-x-1/2 z-[1000] w-11/12 max-w-lg bg-gradient-to-r from-amber-600 via-brand-primary to-orange-600 text-brand-dark p-4 sm:p-5 rounded-3xl shadow-[0_20px_50px_rgba(242,125,38,0.5)] border-2 border-white/30"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-white text-brand-dark flex items-center justify-center font-black text-xl animate-bounce shadow">
+                  🔔
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="bg-black/25 text-white font-black text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-md">
+                      ¡NUEVO PEDIDO ONLINE!
+                    </span>
+                    <span className="text-white font-mono text-xs font-bold">
+                      ${newOrderNotification.totalPrice.toFixed(2)}
+                    </span>
+                  </div>
+                  <h4 className="font-black text-white text-base leading-tight mt-1">
+                    {newOrderNotification.customerName}
+                  </h4>
+                  <p className="text-xs text-white/90 font-medium mt-0.5">
+                    Tipo: <strong>{newOrderNotification.deliveryType}</strong> • {newOrderNotification.itemsCount} producto(s)
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setNewOrderNotification(null)}
+                className="text-white/80 hover:text-white p-1.5 rounded-xl hover:bg-black/10 transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex gap-2 mt-3 pt-2.5 border-t border-white/20">
+              <button
+                onClick={() => {
+                  setShowOnlineOrdersModal(true);
+                  setNewOrderNotification(null);
+                }}
+                className="flex-1 bg-white text-brand-dark font-black text-xs py-2.5 px-3 rounded-xl hover:bg-amber-100 transition shadow cursor-pointer flex items-center justify-center gap-1.5 uppercase tracking-wide"
+              >
+                <ShoppingBag size={15} /> Ver Pedidos Online
+              </button>
+              <button
+                onClick={() => setNewOrderNotification(null)}
+                className="bg-black/20 text-white font-bold text-xs py-2.5 px-4 rounded-xl hover:bg-black/30 transition cursor-pointer uppercase tracking-wide"
+              >
+                Entendido
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================== */}
+      {/* ONLINE ORDERS MODAL / DRAWER FOR POS */}
+      {/* ========================================== */}
+      <AnimatePresence>
+        {showOnlineOrdersModal && (
+          <div className="fixed inset-0 z-[980] flex justify-center items-center p-3 sm:p-6">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowOnlineOrdersModal(false)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-brand-card w-full max-w-4xl h-[85vh] rounded-[2.5rem] border border-white/10 shadow-2xl relative z-10 flex flex-col overflow-hidden"
+            >
+              {/* Header */}
+              <div className="p-5 sm:p-6 border-b border-white/10 flex items-center justify-between flex-shrink-0 bg-brand-dark/40">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-brand-primary/20 text-brand-primary flex items-center justify-center font-bold border border-brand-primary/30">
+                    <ShoppingBag size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-black text-white uppercase tracking-wider">Pedidos Online Tienda Pública</h3>
+                    <p className="text-xs text-gray-400">Escuchando en tiempo real desde Firestore</p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setShowOnlineOrdersModal(false)}
+                  className="p-2 text-gray-400 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition cursor-pointer"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* Status Filter */}
+              <div className="p-4 bg-brand-dark/20 border-b border-white/5 flex gap-2 flex-wrap flex-shrink-0">
+                {['todos', 'nuevo', 'recibido', 'preparando', 'en_camino', 'entregado', 'cancelado'].map(st => (
+                  <button
+                    key={st}
+                    onClick={() => setOnlineOrderFilter(st)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold uppercase transition cursor-pointer ${
+                      onlineOrderFilter === st ? 'bg-brand-primary text-brand-dark shadow' : 'bg-white/5 text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
+              {/* Orders List */}
+              <div className="flex-grow overflow-y-auto p-4 sm:p-6 space-y-4 no-scrollbar">
+                {onlineOrders.filter(o => onlineOrderFilter === 'todos' ? true : o.status === onlineOrderFilter).length === 0 ? (
+                  <div className="py-20 text-center text-gray-500">
+                    <ShoppingBag size={40} className="mx-auto mb-2 opacity-30" />
+                    <p className="text-sm font-bold">No hay pedidos online con el filtro seleccionado</p>
+                  </div>
+                ) : (
+                  onlineOrders
+                    .filter(o => onlineOrderFilter === 'todos' ? true : o.status === onlineOrderFilter)
+                    .map(order => (
+                      <div key={order.id} className="bg-brand-dark/60 border border-white/10 rounded-2xl p-4 sm:p-5 hover:border-brand-primary/30 transition space-y-3">
+                        <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 pb-3 border-b border-white/5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-white font-black text-base font-mono">#{order.id.slice(-6).toUpperCase()}</span>
+                            <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md ${
+                              order.status === 'nuevo' ? 'bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse' :
+                              order.status === 'entregado' ? 'bg-green-500/20 text-green-400 border border-green-500/30' :
+                              'bg-brand-primary/20 text-brand-primary border border-brand-primary/30'
+                            }`}>
+                              {order.status}
+                            </span>
+                            <span className="text-xs text-gray-400 font-mono">
+                              • {order.deliveryType === 'domicilio' ? '🛵 Domicilio' : '🛍️ Recoger'}
+                            </span>
+                          </div>
+
+                          <div className="flex gap-1.5 flex-wrap">
+                            {order.status !== 'entregado' && order.status !== 'cancelado' && (
+                              <>
+                                <button
+                                  onClick={() => updateOrderStatus(order.id, 'recibido')}
+                                  className="bg-brand-primary/20 hover:bg-brand-primary text-brand-primary hover:text-brand-dark px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                >
+                                  Recibir
+                                </button>
+                                <button
+                                  onClick={() => updateOrderStatus(order.id, 'en_camino')}
+                                  className="bg-blue-500/20 hover:bg-blue-500 text-blue-400 hover:text-white px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                >
+                                  En Camino
+                                </button>
+                                <button
+                                  onClick={() => updateOrderStatus(order.id, 'entregado')}
+                                  className="bg-green-500/20 hover:bg-green-500 text-green-400 hover:text-white px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                                >
+                                  Entregado
+                                </button>
+                              </>
+                            )}
+                            <button
+                              onClick={() => updateOrderStatus(order.id, 'cancelado')}
+                              className="bg-red-500/20 hover:bg-red-500 text-red-400 hover:text-white px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                          <div>
+                            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Cliente</span>
+                            <p className="font-bold text-white text-sm">{order.customerName}</p>
+                            <p className="text-brand-primary font-mono">{order.phone}</p>
+                            {order.address && <p className="text-gray-400 text-[11px] mt-1">📍 {order.address}</p>}
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Detalles</span>
+                            <p className="text-gray-300">Pago: <strong className="uppercase text-white">{order.paymentMethod}</strong></p>
+                            <p className="text-gray-300">Hora: <span className="font-mono">{order.date} {order.time}</span></p>
+                            {order.comments && <p className="text-amber-400 italic mt-1">"{order.comments}"</p>}
+                          </div>
+
+                          <div>
+                            <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">Productos</span>
+                            <div className="space-y-1 mt-1 max-h-24 overflow-y-auto no-scrollbar">
+                              {order.items?.map((it, idx) => (
+                                <div key={idx} className="flex justify-between text-[11px]">
+                                  <span className="text-gray-300">{it.qty}x {it.name} {it.variant ? `(${it.variant})` : ''}</span>
+                                  <span className="font-mono text-white">${it.totalPrice}</span>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="pt-2 border-t border-white/10 flex justify-between items-center mt-2">
+                              <span className="font-bold text-gray-400">Total:</span>
+                              <span className="font-black text-brand-primary text-base font-mono">${order.totalPrice?.toFixed(2)}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* ========================================== */}
       {/* TOAST SYSTEM ACCESSIBLE OVERLAY */}

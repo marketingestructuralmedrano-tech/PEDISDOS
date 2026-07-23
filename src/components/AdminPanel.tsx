@@ -253,15 +253,15 @@ export default function AdminPanel({
           <div className="px-2 space-y-3">
             <div className="flex items-center gap-2">
               <div className="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] animate-pulse" />
-              <span className="text-[10px] text-gray-400 font-mono">DATABASE: FIRESTORE OK</span>
+              <span className="text-[10px] text-gray-400 font-mono">BASE DE DATOS: FIRESTORE ACTIVA</span>
             </div>
             <div className="flex items-center gap-3 bg-white/5 p-2 rounded-xl border border-white/5">
               <div className="w-8 h-8 rounded-full bg-brand-primary/20 flex items-center justify-center border border-brand-primary/20">
-                <span className="font-display font-black text-xs text-brand-primary">AM</span>
+                <span className="font-display font-black text-xs text-brand-primary">AG</span>
               </div>
               <div>
-                <p className="text-xs font-bold text-white leading-none">Admin Master</p>
-                <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PRO PLAN</p>
+                <p className="text-xs font-bold text-white leading-none">Administrador General</p>
+                <p className="text-[9px] text-gray-500 mt-1 uppercase tracking-widest font-bold">PLAN COMPLETO</p>
               </div>
             </div>
           </div>
@@ -308,6 +308,10 @@ export default function AdminPanel({
 
   // Local copy of configurations
   const [localSettings, setLocalSettings] = useState<SiteSettings>(settings || DEFAULT_SETTINGS);
+
+  const effectiveRole = currentEmployee?.rol || (user?.role === 'employee' ? 'cajero' : 'admin');
+  const isAdmin = effectiveRole === 'admin';
+  const isCajero = !isAdmin;
 
   useEffect(() => {
     if (settings) {
@@ -357,6 +361,10 @@ export default function AdminPanel({
 
   // Settings Save Handler
   const handleSaveSettings = async () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede modificar la configuración del negocio.', 'error');
+      return;
+    }
     if (!localSettings) return;
     try {
       await updateSettings(localSettings);
@@ -368,6 +376,10 @@ export default function AdminPanel({
 
   // Handler to clean up all online orders
   const handleClearAllOrders = async () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede borrar pedidos.', 'error');
+      return;
+    }
     handleConfirmAction(
       '¿Eliminar todos los pedidos?',
       '⚠️ ¿Estás seguro de que deseas eliminar permanentemente TODOS los pedidos online? Esta acción borrará todo el historial y no se puede deshacer.',
@@ -384,10 +396,18 @@ export default function AdminPanel({
 
   // Products Handlers
   const handleEditProduct = (prod: Product) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede editar productos o precios.', 'error');
+      return;
+    }
     setEditingProduct(JSON.parse(JSON.stringify(prod)));
   };
 
   const handleNewProduct = () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede crear productos.', 'error');
+      return;
+    }
     setEditingProduct({
       id: 'prod-' + Date.now(),
       categoryId: categories[0]?.id || '',
@@ -405,6 +425,10 @@ export default function AdminPanel({
   };
 
   const handleDuplicateProduct = async (prod: Product) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede duplicar productos.', 'error');
+      return;
+    }
     try {
       const duplicated: Product = {
         ...JSON.parse(JSON.stringify(prod)),
@@ -420,6 +444,10 @@ export default function AdminPanel({
   };
 
   const handleDeleteProduct = async (id: string) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede eliminar productos.', 'error');
+      return;
+    }
     handleConfirmAction(
       '¿Eliminar Producto?',
       '¿Estás seguro de que deseas eliminar permanentemente este producto?',
@@ -436,7 +464,19 @@ export default function AdminPanel({
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCajero) {
+      showToast('Solo el administrador puede guardar cambios de productos.', 'error');
+      return;
+    }
     if (!editingProduct) return;
+    if (!editingProduct.name.trim()) {
+      showToast('El nombre del producto es obligatorio.', 'error');
+      return;
+    }
+    if (isNaN(editingProduct.price) || editingProduct.price < 0) {
+      showToast('El precio debe ser un número mayor o igual a $0.00.', 'error');
+      return;
+    }
     try {
       await saveProduct(editingProduct);
       setEditingProduct(null);
@@ -448,10 +488,18 @@ export default function AdminPanel({
 
   // Categories Handlers
   const handleEditCategory = (cat: Category) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede editar categorías.', 'error');
+      return;
+    }
     setEditingCategory(JSON.parse(JSON.stringify(cat)));
   };
 
   const handleNewCategory = () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede crear categorías.', 'error');
+      return;
+    }
     setEditingCategory({
       id: 'cat-' + Date.now(),
       name: '',
@@ -464,6 +512,10 @@ export default function AdminPanel({
   };
 
   const handleDeleteCategory = async (id: string) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede eliminar categorías.', 'error');
+      return;
+    }
     handleConfirmAction(
       '¿Eliminar Categoría?',
       '¿Estás seguro de eliminar esta categoría? Los productos asociados podrían quedar huérfanos.',
@@ -480,7 +532,15 @@ export default function AdminPanel({
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCajero) {
+      showToast('Solo el administrador puede guardar cambios de categorías.', 'error');
+      return;
+    }
     if (!editingCategory) return;
+    if (!editingCategory.name.trim()) {
+      showToast('El nombre de la categoría es obligatorio.', 'error');
+      return;
+    }
     try {
       await saveCategory(editingCategory);
       setEditingCategory(null);
@@ -492,10 +552,18 @@ export default function AdminPanel({
 
   // Banners & Promotions Handlers
   const handleEditBanner = (ban: Banner) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede editar banners.', 'error');
+      return;
+    }
     setEditingBanner(JSON.parse(JSON.stringify(ban)));
   };
 
   const handleNewBanner = () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede crear banners.', 'error');
+      return;
+    }
     setEditingBanner({
       id: 'banner-' + Date.now(),
       img: '',
@@ -509,6 +577,10 @@ export default function AdminPanel({
   };
 
   const handleDeleteBanner = async (id: string) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede eliminar banners.', 'error');
+      return;
+    }
     handleConfirmAction(
       '¿Eliminar Banner?',
       '¿Estás seguro de que deseas eliminar este banner?',
@@ -525,6 +597,10 @@ export default function AdminPanel({
 
   const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCajero) {
+      showToast('Solo el administrador puede guardar banners.', 'error');
+      return;
+    }
     if (!editingBanner) return;
     try {
       await saveBanner(editingBanner);
@@ -536,10 +612,18 @@ export default function AdminPanel({
   };
 
   const handleEditPromo = (promo: Promotion) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede editar promociones.', 'error');
+      return;
+    }
     setEditingPromo(JSON.parse(JSON.stringify(promo)));
   };
 
   const handleNewPromo = () => {
+    if (isCajero) {
+      showToast('Solo el administrador puede crear promociones.', 'error');
+      return;
+    }
     setEditingPromo({
       id: 'promo-' + Date.now(),
       name: '',
@@ -553,6 +637,10 @@ export default function AdminPanel({
   };
 
   const handleDeletePromo = async (id: string) => {
+    if (isCajero) {
+      showToast('Solo el administrador puede eliminar promociones.', 'error');
+      return;
+    }
     handleConfirmAction(
       '¿Eliminar Promoción?',
       '¿Estás seguro de que deseas eliminar esta promoción?',
@@ -569,6 +657,10 @@ export default function AdminPanel({
 
   const handleSavePromo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCajero) {
+      showToast('Solo el administrador puede guardar promociones.', 'error');
+      return;
+    }
     if (!editingPromo) return;
     try {
       await savePromotion(editingPromo);
@@ -774,6 +866,7 @@ export default function AdminPanel({
                   onBackToAdmin={() => setActiveTab('products')}
                   settings={settings}
                   userRole={user?.role}
+                  currentEmployee={currentEmployee}
                   onLogout={handleLogout}
                 />
               )}
@@ -1334,7 +1427,7 @@ export default function AdminPanel({
                           }}
                           className="bg-brand-primary text-brand-dark font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider transition hover:brightness-110 cursor-pointer whitespace-nowrap"
                         >
-                          ➕ Añadir Mesa
+                          ➕ Agregar Mesa
                         </button>
                       </div>
                     </div>
@@ -1733,7 +1826,18 @@ export default function AdminPanel({
 
               {/* TAB 9: EMPLOYEES & ROLES (GESTIÓN DE PERSONAL) */}
               {activeTab === 'employees' && (
-                <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
+                isCajero ? (
+                  <div className="bg-brand-card border border-white/10 p-8 rounded-[2rem] text-center space-y-4">
+                    <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto border border-red-500/20 text-red-400">
+                      <Lock size={32} />
+                    </div>
+                    <h2 className="text-xl font-bold text-white">Acceso Restringido</h2>
+                    <p className="text-sm text-gray-400 max-w-md mx-auto">
+                      Solo el Administrador General puede administrar cuentas de empleados y asignar roles de personal.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-6">
                   <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-white/10 pb-5">
                     <div>
                       <h2 className="text-xl font-bold text-white flex items-center gap-2">
@@ -1863,6 +1967,7 @@ export default function AdminPanel({
                     </table>
                   </div>
                 </div>
+                )
               )}
 
               {/* TAB 8: STATISTICS (ESTADISTICAS) */}
@@ -1925,7 +2030,7 @@ export default function AdminPanel({
                           <div key={idx} className="space-y-2">
                             <div className="flex justify-between text-xs sm:text-sm text-white">
                               <span className="font-semibold">{prod.name}</span>
-                              <span className="text-brand-primary font-bold">{prod.count} u. (${prod.sales} MXN)</span>
+                              <span className="text-brand-primary font-bold">{prod.count} u. (${prod.sales})</span>
                             </div>
                             <div className="h-2 bg-white/5 rounded-full overflow-hidden">
                               <div 
@@ -2051,7 +2156,7 @@ export default function AdminPanel({
                           <div className="space-y-3">
                             <img 
                               src={editingProduct.img} 
-                              alt="Product Preview" 
+                              alt="Vista previa del producto" 
                               className="mx-auto h-28 w-28 object-cover rounded-xl border border-white/10 shadow-lg" 
                               referrerPolicy="no-referrer"
                             />
