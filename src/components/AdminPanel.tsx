@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   Lock, LogOut, Settings, ShoppingBag, Plus, Trash2, Edit2, Copy, EyeOff, Eye, 
   ChevronRight, BarChart3, Image as ImageIcon, MapPin, Phone, MessageSquare, 
-  Layers, Volume2, Save, Calendar, CheckSquare, RefreshCw, X, ArrowUpRight, DollarSign,
+  Layers, Volume2, Save, Calendar, CheckSquare, RefreshCw, X, ArrowUpRight, DollarSign, Upload,
   TrendingUp, Users, ShoppingCart, Percent, Menu, HelpCircle, Share2, Link as LinkIcon, Check, ExternalLink
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -1162,122 +1162,443 @@ export default function AdminPanel({
               {activeTab === 'colors' && (
                 <div className="bg-brand-card border border-white/10 p-6 sm:p-8 rounded-[2rem] space-y-8">
                   <div>
-                    <h2 className="text-xl font-bold text-white mb-2">Diseño y Personalización de Colores</h2>
-                    <p className="text-xs text-gray-400">Modifica la apariencia completa del menú digital en tiempo real sin modificar código.</p>
+                    <h2 className="text-xl font-bold text-white mb-2">Diseño, Imagen de Fondo y Colores</h2>
+                    <p className="text-xs text-gray-400">Personaliza los colores, sube tu logotipo y cambia la imagen de fondo del menú digital en tiempo real.</p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Principal (Buttons, highlights)</label>
-                      <div className="flex gap-3">
-                        <input 
-                          type="color" 
-                          value={localSettings.colors.primary}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, primary: e.target.value }
-                          })}
-                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
-                        />
-                        <input 
-                          type="text" 
-                          value={localSettings.colors.primary}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, primary: e.target.value }
-                          })}
-                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Hover</label>
-                      <div className="flex gap-3">
-                        <input 
-                          type="color" 
-                          value={localSettings.colors.primaryHover}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, primaryHover: e.target.value }
-                          })}
-                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
-                        />
-                        <input 
-                          type="text" 
-                          value={localSettings.colors.primaryHover}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, primaryHover: e.target.value }
-                          })}
-                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo Oscuro General</label>
-                      <div className="flex gap-3">
-                        <input 
-                          type="color" 
-                          value={localSettings.colors.bgDark}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, bgDark: e.target.value }
-                          })}
-                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
-                        />
-                        <input 
-                          type="text" 
-                          value={localSettings.colors.bgDark}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, bgDark: e.target.value }
-                          })}
-                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo de Tarjetas (Card bg)</label>
-                      <div className="flex gap-3">
-                        <input 
-                          type="color" 
-                          value={localSettings.colors.bgCard}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, bgCard: e.target.value }
-                          })}
-                          className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
-                        />
-                        <input 
-                          type="text" 
-                          value={localSettings.colors.bgCard}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            colors: { ...localSettings.colors, bgCard: e.target.value }
-                          })}
-                          className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-white/5 pt-8">
-                    <h3 className="text-white font-bold mb-4">Logotipos del Menú</h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Colores principales */}
+                  <div>
+                    <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                      <span>🎨</span> Paleta de Colores
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">URL del Logotipo Principal</label>
-                        <input 
-                          type="text"
-                          value={localSettings.logos.logoUrl}
-                          onChange={(e) => setLocalSettings({
-                            ...localSettings,
-                            logos: { ...localSettings.logos, logoUrl: e.target.value }
-                          })}
-                          className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none"
-                        />
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Principal</label>
+                        <div className="flex gap-3">
+                          <input 
+                            type="color" 
+                            value={localSettings.colors.primary}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, primary: e.target.value }
+                            })}
+                            className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                          />
+                          <input 
+                            type="text" 
+                            value={localSettings.colors.primary}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, primary: e.target.value }
+                            })}
+                            className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Color Hover</label>
+                        <div className="flex gap-3">
+                          <input 
+                            type="color" 
+                            value={localSettings.colors.primaryHover}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, primaryHover: e.target.value }
+                            })}
+                            className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                          />
+                          <input 
+                            type="text" 
+                            value={localSettings.colors.primaryHover}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, primaryHover: e.target.value }
+                            })}
+                            className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo Oscuro General</label>
+                        <div className="flex gap-3">
+                          <input 
+                            type="color" 
+                            value={localSettings.colors.bgDark}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgDark: e.target.value }
+                            })}
+                            className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                          />
+                          <input 
+                            type="text" 
+                            value={localSettings.colors.bgDark}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgDark: e.target.value }
+                            })}
+                            className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-400 uppercase mb-2">Fondo de Tarjetas</label>
+                        <div className="flex gap-3">
+                          <input 
+                            type="color" 
+                            value={localSettings.colors.bgCard}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgCard: e.target.value }
+                            })}
+                            className="h-10 w-12 bg-transparent border border-white/10 cursor-pointer rounded-lg"
+                          />
+                          <input 
+                            type="text" 
+                            value={localSettings.colors.bgCard}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgCard: e.target.value }
+                            })}
+                            className="bg-brand-dark border border-white/10 rounded-xl px-3 text-sm text-white focus:outline-none flex-grow"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Imagen de Fondo Personalizada */}
+                  <div className="border-t border-white/5 pt-8">
+                    <h3 className="text-white font-bold mb-2 flex items-center gap-2">
+                      <span>🖼️</span> Imagen de Fondo Personalizada del Menú
+                    </h3>
+                    <p className="text-xs text-gray-400 mb-4">
+                      Sube una imagen de fondo o pega una URL para personalizar la pantalla de tu tienda. Si la quitas, se mostrará el color de fondo oscuro predeterminado.
+                    </p>
+
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6 bg-brand-dark/50 p-4 rounded-2xl border border-white/5">
+                      <div className="relative w-36 h-24 bg-black/40 rounded-xl overflow-hidden border border-white/10 flex items-center justify-center flex-shrink-0">
+                        {localSettings.colors.bgImage ? (
+                          <img 
+                            src={localSettings.colors.bgImage} 
+                            alt="Vista previa fondo" 
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <div className="text-center p-2 text-gray-500">
+                            <ImageIcon size={24} className="mx-auto mb-1 opacity-50" />
+                            <span className="text-[10px]">Sin imagen de fondo</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-3 flex-grow w-full">
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input 
+                            type="text"
+                            value={localSettings.colors.bgImage || ''}
+                            onChange={(e) => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgImage: e.target.value }
+                            })}
+                            placeholder="Pegar URL de la imagen de fondo..."
+                            className="w-full bg-brand-dark border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none"
+                          />
+                          <label className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-xl text-xs font-bold transition border border-white/10 cursor-pointer whitespace-nowrap">
+                            <Upload size={14} /> Subir Imagen
+                            <input 
+                              type="file" 
+                              accept="image/*" 
+                              className="hidden" 
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  try {
+                                    const base64 = await compressImage(file, 1600, 1200, 0.7);
+                                    setLocalSettings({
+                                      ...localSettings,
+                                      colors: { ...localSettings.colors, bgImage: base64 }
+                                    });
+                                    showToast('Imagen de fondo cargada', 'success');
+                                  } catch (err) {
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      setLocalSettings({
+                                        ...localSettings,
+                                        colors: { ...localSettings.colors, bgImage: reader.result as string }
+                                      });
+                                    };
+                                    reader.readAsDataURL(file);
+                                  }
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        {localSettings.colors.bgImage && (
+                          <button
+                            type="button"
+                            onClick={() => setLocalSettings({
+                              ...localSettings,
+                              colors: { ...localSettings.colors, bgImage: '' }
+                            })}
+                            className="text-xs text-red-400 hover:text-red-300 font-bold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 size={12} /> Quitar Imagen de Fondo
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Logotipos del Menú */}
+                  <div className="border-t border-white/5 pt-8">
+                    <h3 className="text-white font-bold mb-2 flex items-center gap-2">
+                      <span>👑</span> Logotipos de la Marca / Negocio
+                    </h3>
+                    <p className="text-xs text-gray-400 mb-6">
+                      Sube o cambia el logotipo de tu marca. Se utilizará en el encabezado, pantalla de bienvenida, tickets de impresión y pie de página.
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      {/* Logo Principal */}
+                      <div className="bg-brand-dark/50 p-4 rounded-2xl border border-white/5 space-y-3">
+                        <label className="block text-xs font-bold text-brand-primary uppercase">Logotipo Principal (Menú y General)</label>
+                        <div className="flex items-center gap-4">
+                          <img 
+                            src={localSettings.logos.logoUrl || localSettings.logos.logoHeader} 
+                            alt="Logo principal" 
+                            className="w-16 h-16 object-cover rounded-xl border border-white/10 bg-black/40"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="space-y-2 flex-grow">
+                            <input 
+                              type="text"
+                              value={localSettings.logos.logoUrl}
+                              onChange={(e) => setLocalSettings({
+                                ...localSettings,
+                                logos: { 
+                                  ...localSettings.logos, 
+                                  logoUrl: e.target.value,
+                                  logoHeader: localSettings.logos.logoHeader || e.target.value,
+                                  logoSplash: localSettings.logos.logoSplash || e.target.value,
+                                  logoFooter: localSettings.logos.logoFooter || e.target.value
+                                }
+                              })}
+                              placeholder="Pegar URL del logo..."
+                              className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-[11px] font-bold transition border border-white/10 cursor-pointer">
+                              <Upload size={12} /> Subir Archivo
+                              <input 
+                                type="file" 
+                                accept="image/*" 
+                                className="hidden" 
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    try {
+                                      const base64 = await compressImage(file, 600, 600, 0.85);
+                                      setLocalSettings({
+                                        ...localSettings,
+                                        logos: { 
+                                          ...localSettings.logos, 
+                                          logoUrl: base64,
+                                          logoHeader: base64,
+                                          logoSplash: base64,
+                                          logoFooter: base64
+                                        }
+                                      });
+                                      showToast('Logotipo principal cargado', 'success');
+                                    } catch (err) {
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        const res = reader.result as string;
+                                        setLocalSettings({
+                                          ...localSettings,
+                                          logos: { 
+                                            ...localSettings.logos, 
+                                            logoUrl: res,
+                                            logoHeader: res,
+                                            logoSplash: res,
+                                            logoFooter: res
+                                          }
+                                        });
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Logo Encabezado */}
+                      <div className="bg-brand-dark/50 p-4 rounded-2xl border border-white/5 space-y-3">
+                        <label className="block text-xs font-bold text-gray-300 uppercase">Logo del Encabezado (Barra Superior)</label>
+                        <div className="flex items-center gap-4">
+                          <img 
+                            src={localSettings.logos.logoHeader || localSettings.logos.logoUrl} 
+                            alt="Logo encabezado" 
+                            className="w-16 h-16 object-cover rounded-xl border border-white/10 bg-black/40"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="space-y-2 flex-grow">
+                            <input 
+                              type="text"
+                              value={localSettings.logos.logoHeader || ''}
+                              onChange={(e) => setLocalSettings({
+                                ...localSettings,
+                                logos: { ...localSettings.logos, logoHeader: e.target.value }
+                              })}
+                              placeholder="Pegar URL del logo de encabezado..."
+                              className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-[11px] font-bold transition border border-white/10 cursor-pointer">
+                              <Upload size={12} /> Subir Archivo
+                              <input 
+                                type="file" 
+                                accept="image/*" 
+                                className="hidden" 
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    try {
+                                      const base64 = await compressImage(file, 600, 600, 0.85);
+                                      setLocalSettings({
+                                        ...localSettings,
+                                        logos: { ...localSettings.logos, logoHeader: base64 }
+                                      });
+                                    } catch (err) {
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        setLocalSettings({
+                                          ...localSettings,
+                                          logos: { ...localSettings.logos, logoHeader: reader.result as string }
+                                        });
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Logo Pantalla de Bienvenida (Splash) */}
+                      <div className="bg-brand-dark/50 p-4 rounded-2xl border border-white/5 space-y-3">
+                        <label className="block text-xs font-bold text-gray-300 uppercase">Logo Pantalla de Bienvenida (Splash)</label>
+                        <div className="flex items-center gap-4">
+                          <img 
+                            src={localSettings.logos.logoSplash || localSettings.logos.logoUrl} 
+                            alt="Logo splash" 
+                            className="w-16 h-16 object-cover rounded-xl border border-white/10 bg-black/40"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="space-y-2 flex-grow">
+                            <input 
+                              type="text"
+                              value={localSettings.logos.logoSplash || ''}
+                              onChange={(e) => setLocalSettings({
+                                ...localSettings,
+                                logos: { ...localSettings.logos, logoSplash: e.target.value }
+                              })}
+                              placeholder="Pegar URL del logo splash..."
+                              className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-[11px] font-bold transition border border-white/10 cursor-pointer">
+                              <Upload size={12} /> Subir Archivo
+                              <input 
+                                type="file" 
+                                accept="image/*" 
+                                className="hidden" 
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    try {
+                                      const base64 = await compressImage(file, 600, 600, 0.85);
+                                      setLocalSettings({
+                                        ...localSettings,
+                                        logos: { ...localSettings.logos, logoSplash: base64 }
+                                      });
+                                    } catch (err) {
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        setLocalSettings({
+                                          ...localSettings,
+                                          logos: { ...localSettings.logos, logoSplash: reader.result as string }
+                                        });
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Favicon del Navegador */}
+                      <div className="bg-brand-dark/50 p-4 rounded-2xl border border-white/5 space-y-3">
+                        <label className="block text-xs font-bold text-gray-300 uppercase">Favicon / Ícono de la Pestaña del Navegador</label>
+                        <div className="flex items-center gap-4">
+                          <img 
+                            src={localSettings.logos.favicon || localSettings.logos.logoUrl} 
+                            alt="Favicon" 
+                            className="w-16 h-16 object-cover rounded-xl border border-white/10 bg-black/40"
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="space-y-2 flex-grow">
+                            <input 
+                              type="text"
+                              value={localSettings.logos.favicon || ''}
+                              onChange={(e) => setLocalSettings({
+                                ...localSettings,
+                                logos: { ...localSettings.logos, favicon: e.target.value }
+                              })}
+                              placeholder="Pegar URL del favicon..."
+                              className="w-full bg-brand-dark border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                            />
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-brand-primary hover:text-brand-dark rounded-lg text-[11px] font-bold transition border border-white/10 cursor-pointer">
+                              <Upload size={12} /> Subir Archivo
+                              <input 
+                                type="file" 
+                                accept="image/*" 
+                                className="hidden" 
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    try {
+                                      const base64 = await compressImage(file, 256, 256, 0.9);
+                                      setLocalSettings({
+                                        ...localSettings,
+                                        logos: { ...localSettings.logos, favicon: base64 }
+                                      });
+                                    } catch (err) {
+                                      const reader = new FileReader();
+                                      reader.onload = () => {
+                                        setLocalSettings({
+                                          ...localSettings,
+                                          logos: { ...localSettings.logos, favicon: reader.result as string }
+                                        });
+                                      };
+                                      reader.readAsDataURL(file);
+                                    }
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -177,6 +177,18 @@ export default function App() {
           --color-text-secondary: ${settings.colors.textSecondary};
           --color-border-glow: ${settings.colors.borderGlow};
         }
+        body {
+          background-color: ${settings.colors.bgDark};
+          ${settings.colors.bgImage ? `
+            background-image: linear-gradient(to bottom, rgba(5, 5, 5, 0.85), rgba(5, 5, 5, 0.95)), url('${settings.colors.bgImage}');
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            background-repeat: no-repeat;
+          ` : `
+            background-image: none;
+          `}
+        }
       `;
       
       // Update HTML header metadata dynamically

@@ -6,6 +6,7 @@ export interface SiteColors {
   textPrimary: string;
   textSecondary: string;
   borderGlow: string;
+  bgImage?: string;
 }
 
 export interface SiteLogos {
