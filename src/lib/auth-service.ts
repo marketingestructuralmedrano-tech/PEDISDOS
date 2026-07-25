@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { Employee, SiteSettings } from '../types';
+import { handleFirestoreError, OperationType } from './db-service';
 
 export const DEFAULT_ADMIN_USER = 'Alitas';
 export const DEFAULT_ADMIN_PASS = 'Alitas245';
@@ -88,7 +89,14 @@ export async function loginCashierWithPin(pin: string): Promise<Employee> {
     throw new Error('El PIN debe ser de exactamente 4 dígitos.');
   }
 
-  const snap = await getDocs(collection(db, 'employees'));
+  let snap;
+  try {
+    snap = await getDocs(collection(db, 'employees'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'employees');
+    throw error;
+  }
+
   let matchedEmp: Employee | null = null;
 
   snap.forEach((docSnap) => {
@@ -136,6 +144,8 @@ export function subscribeToEmployeesList(onUpdate: (employees: Employee[]) => vo
       list.push({ ...docSnap.data(), uid: docSnap.id } as Employee);
     });
     onUpdate(list);
+  }, (error) => {
+    handleFirestoreError(error, OperationType.LIST, 'employees');
   });
 }
 
@@ -159,7 +169,11 @@ export async function createEmployeeAccount(
     createdAt: new Date().toISOString()
   };
 
-  await setDoc(doc(db, 'employees', uid), newEmployee);
+  try {
+    await setDoc(doc(db, 'employees', uid), newEmployee);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `employees/${uid}`);
+  }
 }
 
 export async function saveEmployee(data: {
@@ -187,14 +201,26 @@ export async function saveEmployee(data: {
     empData.createdAt = new Date().toISOString();
   }
 
-  await setDoc(docRef, empData, { merge: true });
+  try {
+    await setDoc(docRef, empData, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `employees/${docId}`);
+  }
 }
 
 export async function updateEmployeeDoc(uid: string, updates: Partial<Employee>): Promise<void> {
   const docRef = doc(db, 'employees', uid);
-  await setDoc(docRef, { ...updates, updatedAt: new Date().toISOString() }, { merge: true });
+  try {
+    await setDoc(docRef, { ...updates, updatedAt: new Date().toISOString() }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `employees/${uid}`);
+  }
 }
 
 export async function deleteEmployeeDoc(uid: string): Promise<void> {
-  await deleteDoc(doc(db, 'employees', uid));
+  try {
+    await deleteDoc(doc(db, 'employees', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `employees/${uid}`);
+  }
 }
