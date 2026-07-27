@@ -19,7 +19,8 @@ import {
   updateSettings,
   clearAllPOSOrders,
   subscribeToOrders,
-  updateOrderStatus
+  updateOrderStatus,
+  formatErrorMessage
 } from '../lib/db-service';
 import { getPrinterConfig, savePrinterConfig, printReceipt, connectUSBPrinter, connectBluetoothPrinter, PrinterConfig } from '../lib/printer-service';
 
@@ -1007,7 +1008,7 @@ export default function POSModule({
       const iframeDocument = printIframe.contentDocument || printIframe.contentWindow?.document;
 
       if (!iframeWindow || !iframeDocument) {
-        alert("No se pudo iniciar el módulo de impresión. Intenta de nuevo.");
+        showToast("No se pudo iniciar el módulo de impresión. Intenta de nuevo.", "error");
         return;
       }
 
@@ -1394,7 +1395,7 @@ export default function POSModule({
       showToast('✓ Venta cobrada con éxito.', 'success');
     } catch (err) {
       console.error("Error processing sale:", err);
-      showToast('Error al registrar el cobro en la base de datos.', 'error');
+      showToast('Error al registrar el cobro: ' + formatErrorMessage(err), 'error');
     } finally {
       setIsProcessingSale(false);
     }
@@ -1641,9 +1642,9 @@ export default function POSModule({
 
       await saveProduct(finalProduct);
       setEditingProduct(null);
-      alert('Producto guardado correctamente en Firestore.');
+      showToast('Producto guardado correctamente en Firestore.', 'success');
     } catch (err: any) {
-      alert('Error guardando producto: ' + err.message);
+      showToast('Error guardando producto: ' + formatErrorMessage(err), 'error');
     }
   };
 
@@ -1652,14 +1653,18 @@ export default function POSModule({
       showToast('⚠️ Permiso denegado: Solo administradores pueden eliminar productos.', 'error');
       return;
     }
-    if (confirm('¿Estás seguro de eliminar este producto? Se eliminará de la base de datos de Firestore.')) {
-      try {
-        await deleteProduct(id);
-        alert('Producto eliminado.');
-      } catch (err: any) {
-        alert('Error eliminando producto: ' + err.message);
+    handleConfirmAction(
+      'Eliminar Producto',
+      '¿Estás seguro de eliminar este producto? Se eliminará de la base de datos de Firestore.',
+      async () => {
+        try {
+          await deleteProduct(id);
+          showToast('Producto eliminado exitosamente.', 'success');
+        } catch (err: any) {
+          showToast('Error eliminando producto: ' + formatErrorMessage(err), 'error');
+        }
       }
-    }
+    );
   };
 
   // Helper to get selected item qty in active cart
@@ -2767,11 +2772,20 @@ export default function POSModule({
                       {/* Complete Action Button */}
                       <div className="pt-6 mt-auto">
                         <button
+                          type="button"
                           onClick={handleRegisterSale}
-                          disabled={selectedPaymentMethod === 'efectivo' && !isCashSufficient()}
+                          disabled={isProcessingSale || (selectedPaymentMethod === 'efectivo' && !isCashSufficient())}
                           className="w-full bg-brand-primary text-brand-dark font-black py-4 rounded-2xl text-xs uppercase tracking-widest transition-all shadow-xl flex items-center justify-center gap-2 cursor-pointer hover:scale-[1.01] active:scale-[0.99] disabled:opacity-30 disabled:cursor-not-allowed"
                         >
-                          <CheckCircle2 size={16} /> REGISTRAR COBRO Y FINALIZAR VENTA ({formatMoney(cartTotal)})
+                          {isProcessingSale ? (
+                            <>
+                              <RefreshCw size={16} className="animate-spin" /> PROCESANDO VENTA...
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={16} /> REGISTRAR COBRO Y FINALIZAR VENTA ({formatMoney(cartTotal)})
+                            </>
+                          )}
                         </button>
                       </div>
 

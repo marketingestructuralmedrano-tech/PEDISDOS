@@ -15,7 +15,7 @@ import {
   updateSettings, saveCategory, deleteCategory, saveProduct, 
   deleteProduct, saveBanner, deleteBanner, savePromotion, 
   deletePromotion, updateOrderStatus, deleteOrder,
-  clearAllOrders, clearAllPOSOrders
+  clearAllOrders, clearAllPOSOrders, formatErrorMessage
 } from '../lib/db-service';
 import {
   loginAdminSimple,
@@ -370,7 +370,7 @@ export default function AdminPanel({
       await updateSettings(localSettings);
       showToast('Configuración guardada exitosamente', 'success');
     } catch (err: any) {
-      showToast('Error guardando configuración: ' + err.message, 'error');
+      showToast('Error guardando configuración: ' + formatErrorMessage(err), 'error');
     }
   };
 
@@ -388,7 +388,7 @@ export default function AdminPanel({
           await clearAllOrders();
           showToast('Todos los pedidos online han sido eliminados correctamente.', 'success');
         } catch (err: any) {
-          showToast('Error al borrar los pedidos: ' + err.message, 'error');
+          showToast('Error al borrar los pedidos: ' + formatErrorMessage(err), 'error');
         }
       }
     );
@@ -439,7 +439,7 @@ export default function AdminPanel({
       await saveProduct(duplicated);
       showToast('Producto duplicado exitosamente', 'success');
     } catch (err: any) {
-      showToast('Error al duplicar: ' + err.message, 'error');
+      showToast('Error al duplicar: ' + formatErrorMessage(err), 'error');
     }
   };
 
@@ -456,7 +456,7 @@ export default function AdminPanel({
           await deleteProduct(id);
           showToast('Producto eliminado exitosamente', 'success');
         } catch (err: any) {
-          showToast('Error al eliminar: ' + err.message, 'error');
+          showToast('Error al eliminar: ' + formatErrorMessage(err), 'error');
         }
       }
     );
@@ -482,7 +482,7 @@ export default function AdminPanel({
       setEditingProduct(null);
       showToast('Producto guardado exitosamente', 'success');
     } catch (err: any) {
-      showToast('Error al guardar: ' + err.message, 'error');
+      showToast('Error al guardar: ' + formatErrorMessage(err), 'error');
     }
   };
 

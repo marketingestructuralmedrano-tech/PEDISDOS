@@ -9,7 +9,8 @@ import {
   subscribeToOrders,
   createOrder,
   saveProduct,
-  deleteProduct
+  deleteProduct,
+  formatErrorMessage
 } from './lib/db-service';
 import { seedDatabaseIfNeeded } from './lib/firebase';
 import { Category, Product, Order, SiteSettings, Banner, Promotion, OrderItem, Employee } from './types';
@@ -417,7 +418,7 @@ export default function App() {
       window.open(waUrl, '_blank');
 
     } catch (err) {
-      alert('Error enviando el pedido. Inténtalo de nuevo.');
+      alert('Error enviando el pedido: ' + formatErrorMessage(err));
     }
   };
 
